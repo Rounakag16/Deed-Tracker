@@ -18,8 +18,8 @@ export const SEARCHABLE_FIELDS = [
   { value: "deedNo",          label: "Deed No." },
   { value: "purchaser",       label: "Purchaser (To)" },
   { value: "seller",          label: "Seller (From)" },
-  { value: "purchaserFather", label: "Purchaser Father's Name" },
-  { value: "sellerFather",    label: "Seller Father's Name" },
+  { value: "purchaserFather", label: "Purchaser Relative (F/O, M/O, W/O, H/O)" },
+  { value: "sellerFather",    label: "Seller Relative (F/O, M/O, W/O, H/O)" },
   { value: "mouja",           label: "Mouja" },
   { value: "khatiyaNo",       label: "Khatiya No." },
   { value: "area",            label: "Area" },
@@ -97,23 +97,23 @@ export function matchesDeed(deed, field, value, exact = false) {
     case "purchaser":
       (deed.purchasers || []).forEach((p) => {
         check(p.name, "Purchaser", "purchaser");
-        check(p.fatherName, "Purchaser Father", "purchaserFather");
+        check(p.fatherName, "Purchaser Relative", "purchaserFather");
       });
       break;
     case "seller":
       (deed.sellers || []).forEach((s) => {
         check(s.name, "Seller", "seller");
-        check(s.fatherName, "Seller Father", "sellerFather");
+        check(s.fatherName, "Seller Relative", "sellerFather");
       });
       break;
     case "purchaserFather":
       (deed.purchasers || []).forEach((p) =>
-        check(p.fatherName, "Purchaser Father", "purchaserFather")
+        check(p.fatherName, "Purchaser Relative", "purchaserFather")
       );
       break;
     case "sellerFather":
       (deed.sellers || []).forEach((s) =>
-        check(s.fatherName, "Seller Father", "sellerFather")
+        check(s.fatherName, "Seller Relative", "sellerFather")
       );
       break;
     case "mouja":
@@ -150,11 +150,11 @@ export function matchesDeed(deed, field, value, exact = false) {
       check(deed.title, "Title", "title");
       (deed.purchasers || []).forEach((p) => {
         check(p.name, "Purchaser", "purchaser");
-        check(p.fatherName, "Purchaser Father", "purchaserFather");
+        check(p.fatherName, "Purchaser Relative", "purchaserFather");
       });
       (deed.sellers || []).forEach((s) => {
         check(s.name, "Seller", "seller");
-        check(s.fatherName, "Seller Father", "sellerFather");
+        check(s.fatherName, "Seller Relative", "sellerFather");
       });
       (deed.landParcels || []).forEach((lp) => {
         check(lp.mouja, "Mouja", "mouja");

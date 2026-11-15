@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const { AREA_UNITS } = require("../utils/units");
 
 // Directed edge: targetDeed "derives from" sourceDeed.
 // A deed can appear as sourceDeedId on many edges (diverges into several
@@ -26,6 +27,7 @@ const relationshipSchema = new mongoose.Schema(
       index: true,
     },
     areaTransferred: { type: String, default: "" },
+    areaTransferredUnit: { type: String, enum: ["", ...AREA_UNITS], default: "" },
     note: { type: String, default: "" },
   },
   { timestamps: true }

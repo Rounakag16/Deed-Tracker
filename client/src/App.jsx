@@ -1,5 +1,14 @@
-import { useState, useEffect } from "react";
-import { api } from "./api";
+import { useState, useEffect, useCallback } from "react";
+import { api, setUnauthorizedHandler } from "./api";
+import LandingPage from "./components/LandingPage";
+import LoginPage from "./components/LoginPage";
+import {
+  isContinuingSession,
+  markSignedIn,
+  signOutEverywhere,
+  clearSignedIn,
+  setRemoteLogoutHandler,
+} from "./auth/tabSession";
 import WorkspaceList from "./components/WorkspaceList";
 import Canvas from "./components/Canvas";
 import SearchWorkspace from "./components/SearchWorkspace";
@@ -8,6 +17,12 @@ import DeedTableView from "./components/DeedTableView";
 import CommandPalette from "./components/CommandPalette";
 
 export default function App() {
+  // Auth gate: "checking" until we know; then "out" (landing/sign-in) or "in".
+  const [authStatus, setAuthStatus] = useState("checking");
+  const [user, setUser] = useState(null);
+  const [publicView, setPublicView] = useState("landing"); // "landing" | "login"
+  const [notice, setNotice] = useState("");
+
   const [workspace, setWorkspace] = useState(null);
   const [tab, setTab] = useState("canvas"); // "canvas" | "search" | "lineage" | "table"
   const [selectedDeedId, setSelectedDeedId] = useState(null);
@@ -27,8 +42,77 @@ export default function App() {
     setTab("lineage");
   };
 
+  const resetAppState = () => {
+    setWorkspace(null);
+    setTab("canvas");
+    setSelectedDeedId(null);
+    setPaletteOpen(false);
+  };
+
+  // Session ended underneath us (expired, idle timeout, signed out in another
+  // tab, or a 401 from any API call): back to the sign-in screen.
+  const handleSessionEnded = useCallback((message) => {
+    clearSignedIn();
+    setUser(null);
+    setAuthStatus("out");
+    setPublicView("login");
+    setNotice(message);
+    resetAppState();
+  }, []);
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => handleSessionEnded("Your session has ended. Please sign in again."));
+    setRemoteLogoutHandler(() => handleSessionEnded("You were signed out."));
+    return () => setUnauthorizedHandler(null);
+  }, [handleSessionEnded]);
+
+  // On load: a reload (or another open DeedTracker tab) keeps the session;
+  // coming back after closing the site revokes any leftover session so the
+  // user has to sign in again.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const continuing = await isContinuingSession();
+      if (continuing) {
+        try {
+          const { user } = await api.me();
+          if (cancelled) return;
+          setUser(user);
+          setAuthStatus("in");
+          return;
+        } catch {
+          clearSignedIn();
+        }
+      } else {
+        await api.logout().catch(() => {});
+      }
+      if (!cancelled) setAuthStatus("out");
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleSignedIn = (u) => {
+    markSignedIn();
+    setNotice("");
+    setUser(u);
+    setAuthStatus("in");
+  };
+
+  const handleSignOut = async () => {
+    await api.logout().catch(() => {});
+    signOutEverywhere();
+    setUser(null);
+    setAuthStatus("out");
+    setPublicView("landing");
+    setNotice("");
+    resetAppState();
+  };
+
   // Global keyboard shortcuts
   useEffect(() => {
+    if (authStatus !== "in") return;
     const handleKeyDown = (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key === "k") {
         e.preventDefault();
@@ -37,10 +121,45 @@ export default function App() {
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, []);
+  }, [authStatus]);
+
+  if (authStatus === "checking") {
+    return (
+      <div className="min-h-screen bg-canvas flex items-center justify-center text-ink-faint text-sm">Loading…</div>
+    );
+  }
+
+  if (authStatus !== "in") {
+    return publicView === "login" ? (
+      <LoginPage
+        notice={notice}
+        onSignedIn={handleSignedIn}
+        onBack={() => {
+          setNotice("");
+          setPublicView("landing");
+        }}
+      />
+    ) : (
+      <LandingPage notice={notice} onSignIn={() => setPublicView("login")} />
+    );
+  }
+
+  const accountMenu = (
+    <div className="flex items-center gap-3 text-sm">
+      <span className="text-ink-faint hidden sm:inline" title="Signed in">
+        {user?.username}
+      </span>
+      <button
+        onClick={handleSignOut}
+        className="text-ink-muted hover:text-ink border border-border px-3 py-1.5 rounded-lg hover:bg-surface-raised transition-colors"
+      >
+        Sign out
+      </button>
+    </div>
+  );
 
   if (!workspace) {
-    return <WorkspaceList onOpen={setWorkspace} />;
+    return <WorkspaceList onOpen={setWorkspace} accountMenu={accountMenu} />;
   }
 
   return (
@@ -91,6 +210,7 @@ export default function App() {
             </svg>
             <kbd className="text-[10px] bg-surface-raised border border-border rounded px-1.5 py-0.5">Ctrl+K</kbd>
           </button>
+          {accountMenu}
         </div>
       </div>
 

@@ -5,6 +5,7 @@ import DeedSidebar from "./DeedSidebar";
 import PrintPosterModal from "./PrintPosterModal";
 import { computeLayers, computePositions } from "../layout";
 import { deedLabel } from "../utils/deedLabel";
+import { formatArea } from "../utils/units";
 import { printDeed, printWorkspace } from "../utils/print";
 import {
   HIGHLIGHT_COLORS,
@@ -112,6 +113,7 @@ export default function SearchWorkspace({ workspace }) {
         sourceKey: String(r.sourceDeedId),
         targetKey: String(r.targetDeedId),
         areaTransferred: r.areaTransferred,
+        areaTransferredUnit: r.areaTransferredUnit,
         _id: r._id,
       })),
     [relationships]
@@ -626,7 +628,7 @@ export default function SearchWorkspace({ workspace }) {
                           textAnchor="middle"
                           style={{ pointerEvents: "none" }}
                         >
-                          {e.areaTransferred}
+                          {formatArea(e.areaTransferred, e.areaTransferredUnit)}
                         </text>
                       )}
                     </g>

@@ -2,6 +2,7 @@ const express = require("express");
 const Deed = require("../models/Deed");
 const Relationship = require("../models/Relationship");
 const asyncHandler = require("../utils/asyncHandler");
+const { deedAreaErrors } = require("../utils/units");
 
 const router = express.Router({ mergeParams: true });
 
@@ -32,6 +33,8 @@ router.post(
   asyncHandler(async (req, res) => {
     const { workspaceId } = req.params;
     const incoming = Array.isArray(req.body.deeds) ? req.body.deeds : [req.body];
+    const unitErrors = incoming.flatMap(deedAreaErrors);
+    if (unitErrors.length) return res.status(400).json({ error: unitErrors.join("; ") });
     const docs = incoming.map((d) => ({ ...d, workspaceId }));
     const created = await Deed.insertMany(docs, { ordered: true });
     res.status(201).json(created);
@@ -49,6 +52,8 @@ router.put(
   asyncHandler(async (req, res) => {
     const { workspaceId, deedId } = req.params;
     const { _id, __v, createdAt, updatedAt, workspaceId: _workspaceId, ...fields } = req.body;
+    const unitErrors = deedAreaErrors(fields);
+    if (unitErrors.length) return res.status(400).json({ error: unitErrors.join("; ") });
     const deed = await Deed.findOneAndUpdate(
       { _id: deedId, workspaceId },
       { $set: fields },

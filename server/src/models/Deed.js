@@ -1,4 +1,11 @@
 const mongoose = require("mongoose");
+const { AREA_UNITS } = require("../utils/units");
+const { RELATIONS, DEFAULT_RELATION } = require("../utils/relations");
+
+// Blank is allowed only when the matching area value is blank too - that
+// pairing rule is enforced in the deeds route (deedAreaErrors), since
+// Mongoose update validators don't reliably see sibling fields.
+const areaUnitField = { type: String, enum: ["", ...AREA_UNITS], default: "" };
 
 // Same field names/shape as the original app's createNewDeedNode(),
 // just without the tree's "children" field — relationships now live
@@ -7,7 +14,10 @@ const mongoose = require("mongoose");
 const personSchema = new mongoose.Schema(
   {
     name: { type: String, default: "" },
+    // Name of the relative identified by `relation` (historically always the
+    // father, hence the field name - kept so existing data/search still work).
     fatherName: { type: String, default: "" },
+    relation: { type: String, enum: RELATIONS, default: DEFAULT_RELATION },
   },
   { _id: false }
 );
@@ -24,6 +34,7 @@ const plotSchema = new mongoose.Schema(
     rs: { type: String, default: "" },
     lr: { type: String, default: "" },
     area: { type: String, default: "" },
+    areaUnit: areaUnitField,
   },
   { _id: false }
 );
@@ -31,10 +42,11 @@ const plotSchema = new mongoose.Schema(
 const landParcelSchema = new mongoose.Schema(
   {
     area: { type: String, default: "" },
+    areaUnit: areaUnitField,
     mouja: { type: String, default: "" },
     sheetNo: { type: String, default: "" },
     khatiyas: { type: [khatiyaSchema], default: () => [{ number: "" }] },
-    plots: { type: [plotSchema], default: () => [{ rs: "", lr: "", area: "" }] },
+    plots: { type: [plotSchema], default: () => [{ rs: "", lr: "", area: "", areaUnit: "" }] },
   },
   { _id: false }
 );
@@ -71,8 +83,8 @@ const deedSchema = new mongoose.Schema(
       index: true,
     },
     title: { type: String, default: "New Deed" },
-    purchasers: { type: [personSchema], default: () => [{ name: "", fatherName: "" }] },
-    sellers: { type: [personSchema], default: () => [{ name: "", fatherName: "" }] },
+    purchasers: { type: [personSchema], default: () => [{ name: "", fatherName: "", relation: DEFAULT_RELATION }] },
+    sellers: { type: [personSchema], default: () => [{ name: "", fatherName: "", relation: DEFAULT_RELATION }] },
     deedInfo: { type: deedInfoSchema, default: () => ({}) },
     landParcels: { type: [landParcelSchema], default: () => [{}] },
     // Manual canvas placement. Absent/null = not yet manually placed, so the

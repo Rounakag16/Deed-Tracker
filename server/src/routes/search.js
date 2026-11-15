@@ -111,6 +111,7 @@ router.get(
             deedNumber: src?.deedInfo?.deedNumber || "(no deed no.)",
             title: src?.title || "",
             areaTransferred: e.areaTransferred,
+            areaTransferredUnit: e.areaTransferredUnit,
             note: e.note,
           };
         });
@@ -127,6 +128,7 @@ router.get(
             deedNumber: tgt?.deedInfo?.deedNumber || "(no deed no.)",
             title: tgt?.title || "",
             areaTransferred: e.areaTransferred,
+            areaTransferredUnit: e.areaTransferredUnit,
             note: e.note,
           };
         });

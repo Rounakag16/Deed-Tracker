@@ -1,0 +1,428 @@
+diff --git a/CHAT_STATE.md b/CHAT_STATE.md
+index 7c7a2ff..d84ca93 100644
+--- a/CHAT_STATE.md
++++ b/CHAT_STATE.md
+@@ -2,150 +2,71 @@
+ 
+ ## Current Objective
+ 
+-Same session as diffs `0014` (search/export fixes) and `0015` (dark
+-redesign) - see PROJECT_CONTEXT.md for the decisions that framed the
+-whole session. This entry covers diff `0016`: the user ran the app live
+-for the first time this session (after applying `0013`-`0015`) and hit a
+-real crash with a full console stack trace - the first genuine live bug
+-report of this session, and only the third live test attempt in the
+-project's history. Diagnosed and fixed; not yet re-confirmed live.
++New session (after diff `0016`). The user asked for four things, delivered
++as diffs `0017`-`0020`, plus this docs update (`0021`):
++1. Every area must use a unit chosen from ACRE, KATHA, CHATTAK, SQ FEET,
++   DECIMAL (mandatory).
++2. Cards laid out Purchaser / details / Seller.
++3. Relation choices beyond F/O: M/O, W/O, H/O.
++4. A landing page and secure sign-in; only authorised users; sign in
++   again after closing the website.
+ 
+ ## Work Completed In This Chat
+ 
+-**Diffs `0014` and `0015`** - already delivered, see PROJECT_CONTEXT.md.
+-
+-**Diff `0016` - fixed a live-reported crash**: the user pasted a full
+-console stack trace showing "Maximum update depth exceeded" crashing
+-`<Canvas>`, pointing at `Canvas.jsx:240` and `:272` - the exact same
+-effect diff `0013` was supposed to have fixed. Confirmed diff `0015`
+-didn't touch that code at all (no logic in the redesign, only the parts
+-above/below it), so this isn't a regression from the restyle - it's
+-diff `0013`'s fix getting its first-ever live test, this session, and
+-turning out to be incomplete.
+-
+-Root cause: `heightsEqual`/`anchorsEqual` (the equality guards diff
+-`0013` added) compare `getBoundingClientRect()` floats with exact `!==`.
+-Elements inside `contentRef`'s `transform: scale(zoom)` can report
+-slightly different floats across otherwise-identical measurements
+-(subpixel rounding in the transform matrix, worse under non-100% OS
+-display scaling - plausible here since the user's `node_modules` is a
+-Windows install). A measurement that isn't really different still fails
+-the exact-equality check, triggers `setState`, gets picked back up by the
+-`ResizeObserver`, and the loop that diff `0013`'s structural fix was
+-supposed to prevent comes back through a different door.
+-
+-Fix: round every measured coordinate/height to the nearest half-pixel
+-before storing/comparing, in both `recomputeAnchors` and
+-`recomputeCardHeights`. While fixing this, also found and fixed a real
+-(separate, non-crash) bug: `recomputeAnchors` never divided its
+-post-transform measurements back out by `zoom`, so wires would visually
+-drift out of position at any zoom other than 100% - applied the same
+-divide-by-zoom fix to `recomputeCardHeights` too, since it feeds the same
+-unscaled layout math. Verified with a standalone script confirming the
+-rounding collapses realistic subpixel-jitter pairs and that dividing a
+-scaled measurement by zoom recovers the true value - not a live repro,
+-since this sandbox still can't run a browser (see the build-tooling note
+-from diff `0015`'s session in PROJECT_CONTEXT.md).
+-
+-The other line in the user's paste - `Failed to load resource: ... 400
+-(Bad Request)` - wasn't addressed, because there's not enough information
+-to diagnose it yet (no request URL or response body visible in what was
+-pasted). Left as an open question - see Exact Next Steps.
+-
+-## Files Changed (diff `0016`)
+-
+-`client/src/components/Canvas.jsx` (the `recomputeAnchors`/
+-`recomputeCardHeights` functions only), plus `PROJECT_CONTEXT.md`.
+-
+-## Current Implementation State
+-
+-Diffs `0001`-`0015` unchanged. Diff `0016` is a narrow, two-function fix
+-inside `Canvas.jsx` - no other file touched. Still unverified in an
+-actual browser (same sandbox constraint as `0015`), but grounded in a
+-concrete, well-understood failure mode (subpixel float jitter defeating
+-an exact-equality guard on a `transform`-scaled element), not a guess.
+-
+-## Problems / Errors
+-
+-**Open**: the `400 (Bad Request)` line from the user's paste - need the
+-actual request URL and response body (browser Network tab) to diagnose.
+-Could be unrelated to the crash, or could be a symptom of something else
+-entirely. Not blocking - ask for it on the next turn if it's still
+-happening once the crash fix is confirmed.
+-
+-## Debugging Already Done
+-
+-See "Diff `0016` - fixed a live-reported crash" under Work Completed
+-above for the full root-cause chain and fix.
+-
+-## Important Decisions Made
+-
+-See PROJECT_CONTEXT.md's Important Decisions for the lasting ones from
+-this session (visual direction, color/font tokens, audit-before-redesign
+-ordering). No new lasting decisions in diff `0016` - it's a bug fix.
+-
+-## Current Code/Architecture Considerations
+-
+-- `recomputeAnchors` and `recomputeCardHeights` now both take `zoom` as a
+-  dependency (previously `recomputeCardHeights` had an empty dep array).
+-  This means both re-run on zoom changes, which is harmless/idempotent -
+-  the descaled value converges to the same true measurement regardless of
+-  zoom level, so the equality guard bails out once it settles.
+-- The half-pixel rounding grain (`Math.round(n * 2) / 2`) was a judgment
+-  call - fine enough that misaligned wires won't be visible, coarse
+-  enough to absorb realistic subpixel jitter. If a live test somehow
+-  still shows the crash, this grain is the first thing to widen (e.g. to
+-  whole pixels) before looking elsewhere.
+-- Still no live browser/network/MongoDB/build access in this sandbox -
+-  unchanged constraint, carried over from every prior session.
+-- The scratch working copy for this chat (`/home/claude/work/DeedTracker`)
+-  is local to this sandbox and won't persist to a future chat.
+-
+-## Pending Work
+-
+-- **Live re-test is now more important than ever** - three separate
+-  fixes (`0013`, `0014`, `0016`) and one full redesign (`0015`) are all
+-  still unconfirmed in an actual browser. Priority order for the next
+-  live attempt: does the app load without crashing at all (the thing
+-  diff `0016` targets); does the dark redesign render as intended; then
+-  the functional smoke-test checklist pending since diff `0009`
+-  (relationships/cycles, Search, Lineage/View, Excel export).
+-- **The 400 Bad Request** - need the request URL + response body to
+-  diagnose; ask for it if it's still happening after the crash fix.
+-- Authentication (explicitly deferred, only add if asked).
+-- Deployment/hosting setup (explicitly deprioritized - "we have a lot of
+-  time").
+-- Bulk import from the old Firebase version (never requested).
+-- Format validation beyond deed number (not requested).
+-- The unidentified benign 404 from the first live test, several sessions
+-  ago (only worth investigating if it recurs independently and is
+-  reported again - distinct from this session's 400, different status
+-  code).
++See PROJECT_CONTEXT.md "Current Project Status -> Added in diffs
++0017-0020" and "Authentication & Authorization" for what each diff does.
++
++Decisions taken without asking (stated to the user):
++- Units: KATHA, CHATTAK and SQ FEET treated as three separate units. No
++  default unit. Area value remains free text; unit stored in a sibling
++  field (`areaUnit`, `areaTransferredUnit`) rather than changing `area`'s
++  type, so search/highlight/print code paths keep working.
++- Relations: exactly F/O, M/O, W/O, H/O; relative's name stays in
++  `fatherName`.
++- Card: Purchaser block at the very top (above the deed number).
++- Auth: admin-issued accounts only (CLI + env bootstrap), shared data,
++  1h idle / 12h absolute session limits, sign-out when the last
++  DeedTracker tab closes.
++
++## Verification Done
++
++- `vite build` passes after every diff.
++- Server tested end-to-end against FerretDB 1.24 (MongoDB wire-compatible,
++  SQLite backend) because MongoDB binaries can't be downloaded in this
++  sandbox: bootstrap admin, login ok/wrong/unknown, CSRF header required,
++  401 on all data routes when signed out, lockout after 5 failures, unlock,
++  logout, password change revokes sessions, idle timeout, unit validation
++  (deed create/update, relationship create), relation enum, Excel export
++  shows units and relations, legacy deed without unit/relation loads.
++- Browser-tested with headless Chrome against the production build:
++  landing page, sign-in error + success, reload keeps session, second tab
++  joins session, closing all tabs -> landing page and old cookie gets 401,
++  new card layout, relation dropdown, missing-unit save blocked.
++- Not tested: `$text` "all fields" search (FerretDB lacks text indexes),
++  printing dialogs, real Render deployment.
++
++## Open Issues Noticed (not fixed - not requested)
++
++- Canvas Ctrl+S uses a stale closure (keyboard effect deps omit
++  draftDeeds/pendingEdges/handleSaveAll) - can save stale drafts and then
++  clear newer edits/links. Save button is fine.
++- Card drag commit runs inside a setState updater (double PUT in StrictMode
++  dev).
++- DeedTableView "Date" column reads a non-existent `registrationDate`.
++- SearchPanel.jsx and FullDeedRecord.jsx are unused.
++- "All fields" search is whole-word only ($text).
++- SearchWorkspace opens DeedSidebar without onSave, so editing there can't
++  save (now shows an error instead of failing silently).
+ 
+ ## Exact Next Steps
+ 
+-1. Present diff `0016` with exact `git apply`/`git add -A`/`git commit`/
+-   `git push` instructions, noting it applies after `0015`.
+-2. Ask the user to retest live and, if the 400 is still happening, get
+-   the request URL and response body from the browser's Network tab.
+-3. Continue down the pending smoke-test checklist as reports come in -
+-   same "send the exact console stack trace" pattern that made this fix
+-   fast and precise (found the exact two lines immediately, no guessing).
++1. User applies 0017-0021 in order and sets ADMIN_USERNAME/ADMIN_PASSWORD
++   (locally in server/.env, and on Render).
++2. Live-test on the user's machine and Render; report anything odd.
++3. Offer fixes for the open issues above (Ctrl+S first - data loss risk).
+ 
+ ## User Requirements For The Current Task
+ 
+-- Always deliver changes as `.diff` files (git-apply-able), never full
+-  file rewrites, never assume Claude Code / direct repo access.
+-- Keep diff numbering sequential and continuous across the whole project
+-  (currently through `0016`).
+-- Give exact shell commands for applying each diff every time.
+-- `CHAT_STATE.md` should stay narrowly conversation-focused, not a
+-  restatement of `PROJECT_CONTEXT.md`.
+-- Keep `PROJECT_CONTEXT.md` and `CHAT_STATE.md` updated side-by-side with
+-  each improvement/build going forward, not just at session handoff.
+-- Visual direction: dark "data-flow" redesign (see PROJECT_CONTEXT.md) -
+-  delivered in diff `0015`, functionality must be preserved (explicit
+-  ask before `0015` started, reaffirmed implicitly by this crash report
+-  since the user is actively trying to run the real app).
+-- Priority: audit/fix before redesign (done); deployment deprioritized
+-  for now.
++- Deliver changes as separate incremental `.diff` files, numbered
++  sequentially (now through `0021`), with exact apply commands.
++- Keep PROJECT_CONTEXT.md and CHAT_STATE.md updated alongside changes.
+diff --git a/PROJECT_CONTEXT.md b/PROJECT_CONTEXT.md
+index d26896d..7c71fb7 100644
+--- a/PROJECT_CONTEXT.md
++++ b/PROJECT_CONTEXT.md
+@@ -34,9 +34,9 @@ relationship model and stack changed.
+ - **Database:** MongoDB via Mongoose 8. Chosen because deeds are naturally
+   document-shaped (nested purchasers/sellers/land parcels) and
+   relationships are a simple thin collection of ObjectId references.
+-- **Authentication:** **none.** Single-user tool, no login, no sessions,
+-  no protected routes. This was an explicit choice for v1 (see Important
+-  Decisions).
++- **Authentication:** server-side sessions (diff `0020`) - username +
++  scrypt-hashed password, HttpOnly session cookie, no public sign-up.
++  See "Authentication & Authorization" below.
+ - **Key libraries:** `mongoose` (ODM), `exceljs` (Excel export),
+   `cors`, `dotenv` on the server; no extra client libraries beyond
+   React/Vite/Tailwind - specifically **no** node-graph library (react-flow
+@@ -191,13 +191,13 @@ One workspace = one land tract/area a user is tracking. No further nesting.
+   _id,
+   workspaceId,        // ref Workspace, indexed
+   title,               // free-text label, default "New Deed"
+-  purchasers: [{ name, fatherName }],       // at least one entry by default
++  purchasers: [{ name, fatherName, relation }],  // relation: F/O|M/O|W/O|H/O (default F/O)
+   sellers:    [{ name, fatherName }],
+   deedInfo: { deedNumber, volumeNumber, pageNumber, officeNumber },
+   landParcels: [{
+-    area, mouja, sheetNo,
++    area, areaUnit, mouja, sheetNo,     // areaUnit: ACRE|KATHA|CHATTAK|SQ FEET|DECIMAL
+     khatiyas: [{ number }],
+-    plots: [{ rs, lr, area }],
++    plots: [{ rs, lr, area, areaUnit }],
+   }],
+   position: { x, y } | null,   // manual canvas placement; null = use auto-layout
+   createdAt, updatedAt
+@@ -223,7 +223,8 @@ query time.
+   workspaceId,      // ref Workspace, indexed
+   sourceDeedId,     // ref Deed, indexed - the earlier/parent deed
+   targetDeedId,     // ref Deed, indexed - the later/derived deed
+-  areaTransferred,  // free-text, e.g. "2 acres" - optional
++  areaTransferred,  // free-text number, e.g. "2" - optional
++  areaTransferredUnit, // required whenever areaTransferred is set
+   note,             // free-text - optional
+   createdAt, updatedAt
+ }
+@@ -260,6 +261,9 @@ No authentication on any route (see Authentication section).
+ | POST | `/workspaces/:workspaceId/relationships` | Create one or many edges - body `{ relationships: [...] }`. Rejects any edge that is a self-loop or would close a multi-hop cycle (400, all-or-nothing). Duplicate edges are silently skipped (207 response) |
+ | DELETE | `/workspaces/:workspaceId/relationships/:relationshipId` | Delete one edge |
+ | GET | `/search?q=&topic=&workspaceId=&page=&limit=` | Search deeds, paginated. `topic` is one of `all, purchaser, seller, deedNo, volumeNo, pageNo, officeNo, mouja, sheetNo, khatiyaNo, plotNoRS, plotNoLR`. `workspaceId` is optional - omit to search across all workspaces. Returns `{ results, total, page, limit }`; each result has its immediate parent/child deed ids attached for context |
++| POST | `/auth/login` | Public. `{ username, password }` -> `{ user }` + session cookie. 401 generic error, 429 when locked/throttled |
++| POST | `/auth/logout` | Public. Revokes the current session, clears cookie |
++| GET | `/auth/me` | Public. `{ user }` or 401 |
+ | GET | `/workspaces/:workspaceId/export` | Streams an `.xlsx` file: "Deeds" sheet (flattened fields + computed root-ancestor column) and "Relationships" sheet (source/target/area/note) |
+ 
+ Pagination is on `/workspaces` and `/search` only. The per-workspace deed
+@@ -267,12 +271,47 @@ list stays unpaginated on purpose - see Known Issues.
+ 
+ ## Authentication & Authorization
+ 
+-**None implemented.** Every API route is open; there is no user model, no
+-session/JWT middleware, no concept of "who owns this workspace". This was
+-an explicit v1 scope decision (assumed single user running their own
+-instance), not an oversight - see Important Decisions. If auth is added
+-later, every route in `server/src/routes/` will need protecting, and the
+-client will need a login flow added ahead of `WorkspaceList.jsx`.
++**Added in diff `0020`, at the user's request** (landing page + secure
++sign-in; only authorised users; must sign in again after closing the site).
++
++- **Accounts:** `User` model (`username`, `passwordHash`, `failedLogins`,
++  `lockUntil`, `lastLoginAt`). **No public sign-up route.** Accounts are
++  created by an admin with `npm run users -- add|passwd|remove|unlock|list`
++  (`server/scripts/manage-users.js`), or on first start from
++  `ADMIN_USERNAME`/`ADMIN_PASSWORD` env vars (`utils/bootstrapAdmin.js`,
++  only creates, never modifies). All signed-in users share all workspaces -
++  this is access control, not per-user data ownership.
++- **Passwords:** Node built-in `crypto.scrypt` (N=16384), per-user salt,
++  `timingSafeEqual`; min 10 chars. Unknown usernames are checked against a
++  dummy hash so timing doesn't reveal which usernames exist.
++- **Sessions:** `Session` model stores only the SHA-256 of a random 32-byte
++  token; the browser holds the token in cookie `dt_session` (HttpOnly,
++  SameSite=Strict, Secure in production, **no Expires/Max-Age** so it dies
++  with the browser). Idle timeout 1h, absolute 12h (`middleware/auth.js`),
++  TTL index cleans up. Changing a password or removing a user deletes their
++  sessions.
++- **"Closing the website signs you out"** (`client/src/auth/tabSession.js`):
++  each signed-in tab sets a sessionStorage marker and answers pings on a
++  `BroadcastChannel`. A new tab with no marker pings; if another
++  DeedTracker tab answers it joins the session, otherwise (every tab was
++  closed) it calls `/auth/logout` to revoke any surviving cookie and shows
++  the landing page. Reloads keep the session. Sign-out in one tab signs out
++  all tabs.
++- **Brute force:** 5 consecutive wrong passwords lock the account for 15
++  min; 20 login attempts per IP per 15 min (in-memory, single instance).
++- **Route protection:** `requireAuth` on every data router in `server.js`;
++  only `/api/auth/*` and `/api/health` are public. Unknown `/api/*` -> 404.
++- **CSRF:** SameSite=Strict + every non-GET `/api` request must send
++  `X-Requested-With: DeedTracker` (`api.js` adds it). `cors()` was removed -
++  the app is same-origin in dev (Vite proxy) and prod (Express serves
++  `client/dist`). The `cors` package is still in package.json, unused.
++- **Headers:** CSP (`script-src 'self'`; `style-src` allows inline because
++  print windows write `<style>`; Google Fonts allowed), X-Frame-Options
++  DENY, nosniff, Referrer-Policy, HSTS in production, `Cache-Control:
++  no-store` on `/api`. `trust proxy` is on in production (Render).
++- **Client:** `App.jsx` gates everything: checking -> `LandingPage` ->
++  `LoginPage` -> app. Any 401 from `api.js` returns to sign-in with a
++  notice. Username + "Sign out" in the header and on the workspace list.
+ 
+ ## Major Features
+ 
+@@ -490,12 +529,33 @@ client will need a login flow added ahead of `WorkspaceList.jsx`.
+   but still not the same as an actual rendered browser check. On the
+   user's own (Windows) machine, `npm run build` should work normally.
+ 
++**Added in diffs `0017`-`0020` (this session):**
++- `0017` Area units: every area (parcel total, plot, link "area
++  transferred") must have a unit from ACRE / KATHA / CHATTAK / SQ FEET /
++  DECIMAL. No default unit - the user must choose. Enforced client-side
++  (red picker, save blocked: `utils/units.js` `deedAreaErrors`/`needsUnit`)
++  and server-side (`server/src/utils/units.js`, checked in the deeds and
++  relationships routes, plus schema `enum`). Area value stays free text.
++  Shown as "2.5 ACRE" everywhere (cards, wires, lineage, table, prints,
++  Excel). Older unit-less data still displays; it must get a unit the next
++  time it's edited. Also: DeedSidebar now shows save errors (previously a
++  failed PUT was silent), saved-link popover now loads the existing note
++  (previously blank, so saving wiped it), DeedTableView converted from
++  Windows-1252 to UTF-8 and its ↑/↓ headers restored.
++- `0018` Relation type: purchaser/seller relative can be F/O, M/O, W/O,
++  H/O (`relation` field, dropdown in DeedForm). Relative's name is still
++  stored in `fatherName` (field name kept deliberately - see Important
++  Constraints). Missing relation = F/O (legacy data). Labels changed from
++  "Father's Name" to "Relative's Name" in search/print.
++- `0019` Card layout: DeedCard (and the poster-print card) now read top to
++  bottom Purchaser(s) -> deed details (number, ref, vol/page/office,
++  parcels/plots) -> Seller(s).
++- `0020` Landing page, sign-in, sessions - see Authentication section.
++
+ **Not implemented:**
+-- Authentication/authorization (explicitly deferred, see Important
+-  Decisions)
+-- Any deployment/hosting configuration (no Dockerfile, no CI, no
+-  production build/serve setup beyond `vite build`) - explicitly
+-  deprioritized by the user for now ("we have a lot of time")
++- Per-user data ownership / roles (all authorised users share everything)
++- Self-service password change / "forgot password" (admin uses the CLI)
++- Dockerfile / CI
+ - Bulk import (e.g. migrating data out of the old Firebase version)
+ - Any confirmation/undo beyond native `confirm()` dialogs
+ 
+@@ -643,25 +703,34 @@ Server (`server/.env`, based on `server/.env.example`):
+ - `MONGODB_URI` - Mongo connection string (local `mongodb://localhost:27017/deedtracker`
+   or an Atlas SRV URI). **Required**, server exits on startup if missing.
+ - `PORT` - defaults to `4000` if unset.
++- `NODE_ENV=production` - enables Secure cookies, HSTS, trust proxy.
++- `ADMIN_USERNAME` / `ADMIN_PASSWORD` - optional first-run admin account
++  (created only if missing; remove the password afterwards).
+ 
+ No client-side `.env` is currently required (the Vite dev proxy hardcodes
+ `http://localhost:4000` in `vite.config.js`).
+ 
+-No secrets, API keys, or credentials of any kind currently exist in this
+-repo or are needed beyond the Mongo connection string above.
++No secrets are committed. Runtime secrets: the Mongo URI and (first run
++only) `ADMIN_PASSWORD`.
+ 
+ ## Deployment
+ 
+-Not yet deployed. Current setup is dev-only: `npm run dev` for both
+-`server/` (nodemon) and `client/` (Vite dev server with API proxy). No
+-production build/serve path has been wired up (e.g. serving `client`'s
+-`vite build` output from Express, or separate static hosting), no
+-Dockerfile, no CI/CD pipeline, no hosting provider chosen.
++Render (`render.yaml`, free web service): root `npm run build` builds the
++client, `npm start` runs Express, which serves `client/dist` plus the API
++from one origin. Env vars on Render: `MONGODB_URI`, `NODE_ENV=production`,
++and `ADMIN_USERNAME`/`ADMIN_PASSWORD` for the first account (Render's free
++tier has no shell, so further users are added by running
++`npm run users -- add <name>` locally with `MONGODB_URI` pointed at the
++same Atlas database). No Dockerfile or CI.
+ 
+ ## Important Constraints
+ 
+-- Do not add authentication without the user's explicit go-ahead - it's a
+-  deliberate v1 scope decision, not a gap to silently fill.
++- Do not add a public sign-up route - accounts are admin-issued only (the
++  user asked for "only authorised users").
++- Any new `/api` router must be mounted behind `requireAuth` in server.js,
++  and any new client call must go through `api.js` (it adds the CSRF header).
++- Area and plot area must keep their units (`areaUnit`,
++  `areaTransferredUnit`) - add both sides of `utils/units.js` together.
+ - Do not rename existing Deed schema fields without updating all
+   dependent files (`DeedForm.jsx`, `search.js`'s `TOPIC_FIELDS`,
+   `export.js`'s column mapping) in the same change.
+diff --git a/README.md b/README.md
+index 81c6490..041d4f0 100644
+--- a/README.md
++++ b/README.md
+@@ -26,6 +26,18 @@ npm run dev
+ ```
+ Runs on http://localhost:4000
+ 
++#### Sign-in accounts
++There is no public sign-up. Create the first account either by setting
++`ADMIN_USERNAME` and `ADMIN_PASSWORD` (min. 10 characters) in `server/.env`
++before starting the server, or with:
++```bash
++cd server
++npm run users -- add <username>      # prompts for a password
++npm run users -- list | passwd <u> | remove <u> | unlock <u>
++```
++Sessions end when the browser/all DeedTracker tabs are closed, after 1 hour
++idle, or after 12 hours.
++
+ ### 3. Client
+ ```bash
+ cd client

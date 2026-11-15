@@ -1,0 +1,359 @@
+diff --git a/client/src/components/DeedCard.jsx b/client/src/components/DeedCard.jsx
+index f75e0f7..ac1e73f 100644
+--- a/client/src/components/DeedCard.jsx
++++ b/client/src/components/DeedCard.jsx
+@@ -1,5 +1,6 @@
+ import { isValueMatch } from "../utils/highlightSearch";
+ import { formatArea } from "../utils/units";
++import { relationOf } from "../utils/relations";
+ 
+ // DeedCard.jsx - Displays the complete details of a deed directly
+ // inside the card on the visual graph canvas, with precise in-place
+@@ -244,7 +245,7 @@ export default function DeedCard({
+                   </div>
+                   {p.fatherName && (
+                     <div className="text-[10px] text-ink-muted">
+-                      <span className="text-ink-faint">s/o </span>
++                      <span className="text-ink-faint">{relationOf(p)} </span>
+                       {highlightVal(p.fatherName, "purchaserFather")}
+                     </div>
+                   )}
+@@ -271,7 +272,7 @@ export default function DeedCard({
+                   </div>
+                   {s.fatherName && (
+                     <div className="text-[10px] text-ink-muted">
+-                      <span className="text-ink-faint">s/o </span>
++                      <span className="text-ink-faint">{relationOf(s)} </span>
+                       {highlightVal(s.fatherName, "sellerFather")}
+                     </div>
+                   )}
+diff --git a/client/src/components/DeedForm.jsx b/client/src/components/DeedForm.jsx
+index 208d528..4293832 100644
+--- a/client/src/components/DeedForm.jsx
++++ b/client/src/components/DeedForm.jsx
+@@ -1,6 +1,7 @@
+ import { AREA_UNITS, needsUnit } from "../utils/units";
++import { RELATIONS, relationOf, DEFAULT_RELATION } from "../utils/relations";
+ 
+-const blankPerson = () => ({ name: "", fatherName: "" });
++const blankPerson = () => ({ name: "", fatherName: "", relation: DEFAULT_RELATION });
+ const blankKhatiya = () => ({ number: "" });
+ const blankPlot = () => ({ rs: "", lr: "", area: "", areaUnit: "" });
+ const blankParcel = () => ({
+@@ -79,19 +80,29 @@ function PersonListEditor({ label, people, onChange }) {
+       <div className="space-y-3">
+         {people.map((p, i) => (
+           <div key={i} className="flex items-start gap-2 group">
+-            <div className="flex-1 grid grid-cols-2 gap-2">
+-              <div>
+-                <input
+-                  className={inputCls}
+-                  placeholder="Name"
+-                  value={p.name}
+-                  onChange={(e) => update(i, "name", e.target.value)}
+-                />
+-              </div>
+-              <div>
++            <div className="flex-1 min-w-0 space-y-2">
++              <input
++                className={inputCls}
++                placeholder="Name"
++                value={p.name}
++                onChange={(e) => update(i, "name", e.target.value)}
++              />
++              <div className="flex gap-2">
++                <select
++                  className={`${selectCls} shrink-0 w-[132px] border-border-strong focus:border-verdigris focus:ring-verdigris`}
++                  value={relationOf(p)}
++                  onChange={(e) => update(i, "relation", e.target.value)}
++                  title="Relation to the person named here"
++                >
++                  {RELATIONS.map((r) => (
++                    <option key={r.value} value={r.value}>
++                      {r.label}
++                    </option>
++                  ))}
++                </select>
+                 <input
+-                  className={inputCls}
+-                  placeholder="Father's Name"
++                  className={`${inputCls} min-w-0`}
++                  placeholder="Relative's Name"
+                   value={p.fatherName}
+                   onChange={(e) => update(i, "fatherName", e.target.value)}
+                 />
+diff --git a/client/src/components/FullDeedRecord.jsx b/client/src/components/FullDeedRecord.jsx
+index 7b4cac7..47b045f 100644
+--- a/client/src/components/FullDeedRecord.jsx
++++ b/client/src/components/FullDeedRecord.jsx
+@@ -188,7 +188,7 @@ export default function FullDeedRecord({
+               <thead className="bg-surface-raised border-b border-border text-ink-muted">
+                 <tr>
+                   <th className="py-2 px-3 font-semibold uppercase text-[10px] tracking-wider">Name</th>
+-                  <th className="py-2 px-3 font-semibold uppercase text-[10px] tracking-wider">Father's Name</th>
++                  <th className="py-2 px-3 font-semibold uppercase text-[10px] tracking-wider">Relative's Name</th>
+                 </tr>
+               </thead>
+               <tbody className="divide-y divide-border">
+@@ -234,7 +234,7 @@ export default function FullDeedRecord({
+               <thead className="bg-surface-raised border-b border-border text-ink-muted">
+                 <tr>
+                   <th className="py-2 px-3 font-semibold uppercase text-[10px] tracking-wider">Name</th>
+-                  <th className="py-2 px-3 font-semibold uppercase text-[10px] tracking-wider">Father's Name</th>
++                  <th className="py-2 px-3 font-semibold uppercase text-[10px] tracking-wider">Relative's Name</th>
+                 </tr>
+               </thead>
+               <tbody className="divide-y divide-border">
+diff --git a/client/src/components/SearchPanel.jsx b/client/src/components/SearchPanel.jsx
+index 756f391..feb80af 100644
+--- a/client/src/components/SearchPanel.jsx
++++ b/client/src/components/SearchPanel.jsx
+@@ -9,12 +9,12 @@ const TOPICS = [
+   { value: "volumeNo",        label: "Volume No." },
+   { value: "pageNo",          label: "Page No." },
+   { value: "officeNo",        label: "Office No. (Sub-Registry)" },
+-  { value: "purchaser",       label: "Purchaser (Name or Father)" },
++  { value: "purchaser",       label: "Purchaser (Name or Relative)" },
+   { value: "purchaserName",   label: "Purchaser Name" },
+-  { value: "purchaserFather", label: "Purchaser Father's Name" },
+-  { value: "seller",          label: "Seller (Name or Father)" },
++  { value: "purchaserFather", label: "Purchaser Relative's Name" },
++  { value: "seller",          label: "Seller (Name or Relative)" },
+   { value: "sellerName",      label: "Seller Name" },
+-  { value: "sellerFather",    label: "Seller Father's Name" },
++  { value: "sellerFather",    label: "Seller Relative's Name" },
+   { value: "mouja",           label: "Mouja" },
+   { value: "sheetNo",         label: "Sheet No." },
+   { value: "khatiyaNo",       label: "Khatiya No." },
+diff --git a/client/src/utils/highlightSearch.js b/client/src/utils/highlightSearch.js
+index ed30a47..bfdab42 100644
+--- a/client/src/utils/highlightSearch.js
++++ b/client/src/utils/highlightSearch.js
+@@ -18,8 +18,8 @@ export const SEARCHABLE_FIELDS = [
+   { value: "deedNo",          label: "Deed No." },
+   { value: "purchaser",       label: "Purchaser (To)" },
+   { value: "seller",          label: "Seller (From)" },
+-  { value: "purchaserFather", label: "Purchaser Father's Name" },
+-  { value: "sellerFather",    label: "Seller Father's Name" },
++  { value: "purchaserFather", label: "Purchaser Relative (F/O, M/O, W/O, H/O)" },
++  { value: "sellerFather",    label: "Seller Relative (F/O, M/O, W/O, H/O)" },
+   { value: "mouja",           label: "Mouja" },
+   { value: "khatiyaNo",       label: "Khatiya No." },
+   { value: "area",            label: "Area" },
+@@ -97,23 +97,23 @@ export function matchesDeed(deed, field, value, exact = false) {
+     case "purchaser":
+       (deed.purchasers || []).forEach((p) => {
+         check(p.name, "Purchaser", "purchaser");
+-        check(p.fatherName, "Purchaser Father", "purchaserFather");
++        check(p.fatherName, "Purchaser Relative", "purchaserFather");
+       });
+       break;
+     case "seller":
+       (deed.sellers || []).forEach((s) => {
+         check(s.name, "Seller", "seller");
+-        check(s.fatherName, "Seller Father", "sellerFather");
++        check(s.fatherName, "Seller Relative", "sellerFather");
+       });
+       break;
+     case "purchaserFather":
+       (deed.purchasers || []).forEach((p) =>
+-        check(p.fatherName, "Purchaser Father", "purchaserFather")
++        check(p.fatherName, "Purchaser Relative", "purchaserFather")
+       );
+       break;
+     case "sellerFather":
+       (deed.sellers || []).forEach((s) =>
+-        check(s.fatherName, "Seller Father", "sellerFather")
++        check(s.fatherName, "Seller Relative", "sellerFather")
+       );
+       break;
+     case "mouja":
+@@ -150,11 +150,11 @@ export function matchesDeed(deed, field, value, exact = false) {
+       check(deed.title, "Title", "title");
+       (deed.purchasers || []).forEach((p) => {
+         check(p.name, "Purchaser", "purchaser");
+-        check(p.fatherName, "Purchaser Father", "purchaserFather");
++        check(p.fatherName, "Purchaser Relative", "purchaserFather");
+       });
+       (deed.sellers || []).forEach((s) => {
+         check(s.name, "Seller", "seller");
+-        check(s.fatherName, "Seller Father", "sellerFather");
++        check(s.fatherName, "Seller Relative", "sellerFather");
+       });
+       (deed.landParcels || []).forEach((lp) => {
+         check(lp.mouja, "Mouja", "mouja");
+diff --git a/client/src/utils/posterPrint.js b/client/src/utils/posterPrint.js
+index e32c905..75fde49 100644
+--- a/client/src/utils/posterPrint.js
++++ b/client/src/utils/posterPrint.js
+@@ -7,6 +7,7 @@
+ import { computeLayers, computePositions } from "../layout";
+ import { isValueMatch } from "./highlightSearch";
+ import { formatArea } from "./units";
++import { relationOf } from "./relations";
+ 
+ const MM_TO_PX = 3.7795275591; // 1 mm in CSS pixels at 96 DPI
+ 
+@@ -183,7 +184,7 @@ function renderPrintCardHtml(deed, pos, scale = 1, highlightHits = null, hasAnyA
+       (p) => `
+     <div style="margin-bottom: 2px;">
+       <strong>${highlightValHtml(p.name, "purchaser", highlightHits) || "—"}</strong>
+-      ${p.fatherName ? `<span style="color: #475569; font-size: 9px;"> s/o ${highlightValHtml(p.fatherName, "purchaserFather", highlightHits)}</span>` : ""}
++      ${p.fatherName ? `<span style="color: #475569; font-size: 9px;"> ${escapeHtml(relationOf(p))} ${highlightValHtml(p.fatherName, "purchaserFather", highlightHits)}</span>` : ""}
+     </div>`
+     )
+     .join("");
+@@ -193,7 +194,7 @@ function renderPrintCardHtml(deed, pos, scale = 1, highlightHits = null, hasAnyA
+       (s) => `
+     <div style="margin-bottom: 2px;">
+       <strong>${highlightValHtml(s.name, "seller", highlightHits) || "—"}</strong>
+-      ${s.fatherName ? `<span style="color: #475569; font-size: 9px;"> s/o ${highlightValHtml(s.fatherName, "sellerFather", highlightHits)}</span>` : ""}
++      ${s.fatherName ? `<span style="color: #475569; font-size: 9px;"> ${escapeHtml(relationOf(s))} ${highlightValHtml(s.fatherName, "sellerFather", highlightHits)}</span>` : ""}
+     </div>`
+     )
+     .join("");
+diff --git a/client/src/utils/print.js b/client/src/utils/print.js
+index 5631084..b91778c 100644
+--- a/client/src/utils/print.js
++++ b/client/src/utils/print.js
+@@ -1,4 +1,5 @@
+ import { formatArea } from "./units";
++import { relativeText } from "./relations";
+ 
+ // Print utilities for DeedTracker.
+ // Each function opens a new browser window with a clean, light-themed,
+@@ -66,11 +67,11 @@ export function renderDeedRecordHtml(deed, parents = [], children = []) {
+   const office = escapeHtml(deed.deedInfo?.officeNumber) || "—";
+ 
+   const purchasers = (deed.purchasers || [])
+-    .map((p) => `<tr><td>${escapeHtml(p.name) || "—"}</td><td>${escapeHtml(p.fatherName) || "—"}</td></tr>`)
++    .map((p) => `<tr><td>${escapeHtml(p.name) || "—"}</td><td>${escapeHtml(relativeText(p)) || "—"}</td></tr>`)
+     .join("");
+ 
+   const sellers = (deed.sellers || [])
+-    .map((s) => `<tr><td>${escapeHtml(s.name) || "—"}</td><td>${escapeHtml(s.fatherName) || "—"}</td></tr>`)
++    .map((s) => `<tr><td>${escapeHtml(s.name) || "—"}</td><td>${escapeHtml(relativeText(s)) || "—"}</td></tr>`)
+     .join("");
+ 
+   const parcels = (deed.landParcels || [])
+@@ -179,7 +180,7 @@ export function renderDeedRecordHtml(deed, parents = [], children = []) {
+         <div>
+           <h2>2. Purchasers (To)</h2>
+           <table>
+-            <thead><tr><th>Name</th><th>Father's Name</th></tr></thead>
++            <thead><tr><th>Name</th><th>Relation</th></tr></thead>
+             <tbody>
+               ${purchasers || `<tr><td colspan="2" style="color: #94a3b8;">None recorded</td></tr>`}
+             </tbody>
+@@ -188,7 +189,7 @@ export function renderDeedRecordHtml(deed, parents = [], children = []) {
+         <div>
+           <h2>3. Sellers (From)</h2>
+           <table>
+-            <thead><tr><th>Name</th><th>Father's Name</th></tr></thead>
++            <thead><tr><th>Name</th><th>Relation</th></tr></thead>
+             <tbody>
+               ${sellers || `<tr><td colspan="2" style="color: #94a3b8;">None recorded</td></tr>`}
+             </tbody>
+diff --git a/client/src/utils/relations.js b/client/src/utils/relations.js
+new file mode 100644
+index 0000000..3430292
+--- /dev/null
++++ b/client/src/utils/relations.js
+@@ -0,0 +1,21 @@
++// Relation of a purchaser/seller to the relative named alongside them.
++// The relative's name is stored in `fatherName` (kept for compatibility);
++// `relation` says which relative it is. Keep in sync with
++// server/src/utils/relations.js.
++export const RELATIONS = [
++  { value: "F/O", label: "F/O (Father)" },
++  { value: "M/O", label: "M/O (Mother)" },
++  { value: "W/O", label: "W/O (Wife of)" },
++  { value: "H/O", label: "H/O (Husband of)" },
++];
++export const DEFAULT_RELATION = "F/O";
++
++// Deeds saved before this field existed have no relation - they were all
++// entered as father's names, so F/O is the correct reading for them.
++export const relationOf = (person) => person?.relation || DEFAULT_RELATION;
++
++// "Ram Kumar" + { relation: "W/O", fatherName: "Shyam" } -> "W/O Shyam"
++export function relativeText(person) {
++  const rel = (person?.fatherName || "").trim();
++  return rel ? `${relationOf(person)} ${rel}` : "";
++}
+diff --git a/server/src/models/Deed.js b/server/src/models/Deed.js
+index da71132..d0e52d0 100644
+--- a/server/src/models/Deed.js
++++ b/server/src/models/Deed.js
+@@ -1,5 +1,6 @@
+ const mongoose = require("mongoose");
+ const { AREA_UNITS } = require("../utils/units");
++const { RELATIONS, DEFAULT_RELATION } = require("../utils/relations");
+ 
+ // Blank is allowed only when the matching area value is blank too - that
+ // pairing rule is enforced in the deeds route (deedAreaErrors), since
+@@ -13,7 +14,10 @@ const areaUnitField = { type: String, enum: ["", ...AREA_UNITS], default: "" };
+ const personSchema = new mongoose.Schema(
+   {
+     name: { type: String, default: "" },
++    // Name of the relative identified by `relation` (historically always the
++    // father, hence the field name - kept so existing data/search still work).
+     fatherName: { type: String, default: "" },
++    relation: { type: String, enum: RELATIONS, default: DEFAULT_RELATION },
+   },
+   { _id: false }
+ );
+@@ -79,8 +83,8 @@ const deedSchema = new mongoose.Schema(
+       index: true,
+     },
+     title: { type: String, default: "New Deed" },
+-    purchasers: { type: [personSchema], default: () => [{ name: "", fatherName: "" }] },
+-    sellers: { type: [personSchema], default: () => [{ name: "", fatherName: "" }] },
++    purchasers: { type: [personSchema], default: () => [{ name: "", fatherName: "", relation: DEFAULT_RELATION }] },
++    sellers: { type: [personSchema], default: () => [{ name: "", fatherName: "", relation: DEFAULT_RELATION }] },
+     deedInfo: { type: deedInfoSchema, default: () => ({}) },
+     landParcels: { type: [landParcelSchema], default: () => [{}] },
+     // Manual canvas placement. Absent/null = not yet manually placed, so the
+diff --git a/server/src/routes/export.js b/server/src/routes/export.js
+index b77db4c..b79bd8f 100644
+--- a/server/src/routes/export.js
++++ b/server/src/routes/export.js
+@@ -13,6 +13,13 @@ const formatArea = (value, unit) => {
+   return unit ? `${v} ${unit}` : v;
+ };
+ 
++// "Ram (F/O Shyam)" - relation defaults to F/O for deeds saved before the
++// relation field existed.
++const personText = (p) => {
++  const rel = (p.fatherName || "").trim();
++  return rel ? `${p.name} (${p.relation || "F/O"} ${rel})` : p.name;
++};
++
+ function deedLabel(deed) {
+   const num = deed.deedInfo?.deedNumber || "(no deed no.)";
+   const buyer = deed.purchasers?.[0]?.name || "";
+@@ -104,8 +111,8 @@ router.get(
+       volumeNumber: deed.deedInfo?.volumeNumber || "",
+       pageNumber: deed.deedInfo?.pageNumber || "",
+       officeNumber: deed.deedInfo?.officeNumber || "",
+-      purchasers: (deed.purchasers || []).map((p) => p.name).filter(Boolean).join(", "),
+-      sellers: (deed.sellers || []).map((s) => s.name).filter(Boolean).join(", "),
++      purchasers: (deed.purchasers || []).filter((p) => p.name).map(personText).join(", "),
++      sellers: (deed.sellers || []).filter((s) => s.name).map(personText).join(", "),
+       mouja: (deed.landParcels || []).map((lp) => lp.mouja).filter(Boolean).join(", "),
+       sheetNo: (deed.landParcels || []).map((lp) => lp.sheetNo).filter(Boolean).join(", "),
+       khatiya: (deed.landParcels || [])
+diff --git a/server/src/utils/relations.js b/server/src/utils/relations.js
+new file mode 100644
+index 0000000..38a721b
+--- /dev/null
++++ b/server/src/utils/relations.js
+@@ -0,0 +1,8 @@
++// How a party is identified by a relative on the deed: "<name>, F/O <relative>".
++// The relative's name stays in the existing `fatherName` field (schema field
++// names are load-bearing across search/export/highlighting); `relation`
++// says which relative it is. Keep in sync with client/src/utils/relations.js.
++const RELATIONS = ["F/O", "M/O", "W/O", "H/O"];
++const DEFAULT_RELATION = "F/O";
++
++module.exports = { RELATIONS, DEFAULT_RELATION };

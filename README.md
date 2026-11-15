@@ -26,6 +26,18 @@ npm run dev
 ```
 Runs on http://localhost:4000
 
+#### Sign-in accounts
+There is no public sign-up. Create the first account either by setting
+`ADMIN_USERNAME` and `ADMIN_PASSWORD` (min. 10 characters) in `server/.env`
+before starting the server, or with:
+```bash
+cd server
+npm run users -- add <username>      # prompts for a password
+npm run users -- list | passwd <u> | remove <u> | unlock <u>
+```
+Sessions end when the browser/all DeedTracker tabs are closed, after 1 hour
+idle, or after 12 hours.
+
 ### 3. Client
 ```bash
 cd client

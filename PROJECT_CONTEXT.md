@@ -34,9 +34,9 @@ relationship model and stack changed.
 - **Database:** MongoDB via Mongoose 8. Chosen because deeds are naturally
   document-shaped (nested purchasers/sellers/land parcels) and
   relationships are a simple thin collection of ObjectId references.
-- **Authentication:** **none.** Single-user tool, no login, no sessions,
-  no protected routes. This was an explicit choice for v1 (see Important
-  Decisions).
+- **Authentication:** server-side sessions (diff `0020`) - username +
+  scrypt-hashed password, HttpOnly session cookie, no public sign-up.
+  See "Authentication & Authorization" below.
 - **Key libraries:** `mongoose` (ODM), `exceljs` (Excel export),
   `cors`, `dotenv` on the server; no extra client libraries beyond
   React/Vite/Tailwind - specifically **no** node-graph library (react-flow
@@ -191,13 +191,13 @@ One workspace = one land tract/area a user is tracking. No further nesting.
   _id,
   workspaceId,        // ref Workspace, indexed
   title,               // free-text label, default "New Deed"
-  purchasers: [{ name, fatherName }],       // at least one entry by default
+  purchasers: [{ name, fatherName, relation }],  // relation: F/O|M/O|W/O|H/O (default F/O)
   sellers:    [{ name, fatherName }],
   deedInfo: { deedNumber, volumeNumber, pageNumber, officeNumber },
   landParcels: [{
-    area, mouja, sheetNo,
+    area, areaUnit, mouja, sheetNo,     // areaUnit: ACRE|KATHA|CHATTAK|SQ FEET|DECIMAL
     khatiyas: [{ number }],
-    plots: [{ rs, lr, area }],
+    plots: [{ rs, lr, area, areaUnit }],
   }],
   position: { x, y } | null,   // manual canvas placement; null = use auto-layout
   createdAt, updatedAt
@@ -223,7 +223,8 @@ query time.
   workspaceId,      // ref Workspace, indexed
   sourceDeedId,     // ref Deed, indexed - the earlier/parent deed
   targetDeedId,     // ref Deed, indexed - the later/derived deed
-  areaTransferred,  // free-text, e.g. "2 acres" - optional
+  areaTransferred,  // free-text number, e.g. "2" - optional
+  areaTransferredUnit, // required whenever areaTransferred is set
   note,             // free-text - optional
   createdAt, updatedAt
 }
@@ -260,6 +261,9 @@ No authentication on any route (see Authentication section).
 | POST | `/workspaces/:workspaceId/relationships` | Create one or many edges - body `{ relationships: [...] }`. Rejects any edge that is a self-loop or would close a multi-hop cycle (400, all-or-nothing). Duplicate edges are silently skipped (207 response) |
 | DELETE | `/workspaces/:workspaceId/relationships/:relationshipId` | Delete one edge |
 | GET | `/search?q=&topic=&workspaceId=&page=&limit=` | Search deeds, paginated. `topic` is one of `all, purchaser, seller, deedNo, volumeNo, pageNo, officeNo, mouja, sheetNo, khatiyaNo, plotNoRS, plotNoLR`. `workspaceId` is optional - omit to search across all workspaces. Returns `{ results, total, page, limit }`; each result has its immediate parent/child deed ids attached for context |
+| POST | `/auth/login` | Public. `{ username, password }` -> `{ user }` + session cookie. 401 generic error, 429 when locked/throttled |
+| POST | `/auth/logout` | Public. Revokes the current session, clears cookie |
+| GET | `/auth/me` | Public. `{ user }` or 401 |
 | GET | `/workspaces/:workspaceId/export` | Streams an `.xlsx` file: "Deeds" sheet (flattened fields + computed root-ancestor column) and "Relationships" sheet (source/target/area/note) |
 
 Pagination is on `/workspaces` and `/search` only. The per-workspace deed
@@ -267,12 +271,47 @@ list stays unpaginated on purpose - see Known Issues.
 
 ## Authentication & Authorization
 
-**None implemented.** Every API route is open; there is no user model, no
-session/JWT middleware, no concept of "who owns this workspace". This was
-an explicit v1 scope decision (assumed single user running their own
-instance), not an oversight - see Important Decisions. If auth is added
-later, every route in `server/src/routes/` will need protecting, and the
-client will need a login flow added ahead of `WorkspaceList.jsx`.
+**Added in diff `0020`, at the user's request** (landing page + secure
+sign-in; only authorised users; must sign in again after closing the site).
+
+- **Accounts:** `User` model (`username`, `passwordHash`, `failedLogins`,
+  `lockUntil`, `lastLoginAt`). **No public sign-up route.** Accounts are
+  created by an admin with `npm run users -- add|passwd|remove|unlock|list`
+  (`server/scripts/manage-users.js`), or on first start from
+  `ADMIN_USERNAME`/`ADMIN_PASSWORD` env vars (`utils/bootstrapAdmin.js`,
+  only creates, never modifies). All signed-in users share all workspaces -
+  this is access control, not per-user data ownership.
+- **Passwords:** Node built-in `crypto.scrypt` (N=16384), per-user salt,
+  `timingSafeEqual`; min 10 chars. Unknown usernames are checked against a
+  dummy hash so timing doesn't reveal which usernames exist.
+- **Sessions:** `Session` model stores only the SHA-256 of a random 32-byte
+  token; the browser holds the token in cookie `dt_session` (HttpOnly,
+  SameSite=Strict, Secure in production, **no Expires/Max-Age** so it dies
+  with the browser). Idle timeout 1h, absolute 12h (`middleware/auth.js`),
+  TTL index cleans up. Changing a password or removing a user deletes their
+  sessions.
+- **"Closing the website signs you out"** (`client/src/auth/tabSession.js`):
+  each signed-in tab sets a sessionStorage marker and answers pings on a
+  `BroadcastChannel`. A new tab with no marker pings; if another
+  DeedTracker tab answers it joins the session, otherwise (every tab was
+  closed) it calls `/auth/logout` to revoke any surviving cookie and shows
+  the landing page. Reloads keep the session. Sign-out in one tab signs out
+  all tabs.
+- **Brute force:** 5 consecutive wrong passwords lock the account for 15
+  min; 20 login attempts per IP per 15 min (in-memory, single instance).
+- **Route protection:** `requireAuth` on every data router in `server.js`;
+  only `/api/auth/*` and `/api/health` are public. Unknown `/api/*` -> 404.
+- **CSRF:** SameSite=Strict + every non-GET `/api` request must send
+  `X-Requested-With: DeedTracker` (`api.js` adds it). `cors()` was removed -
+  the app is same-origin in dev (Vite proxy) and prod (Express serves
+  `client/dist`). The `cors` package is still in package.json, unused.
+- **Headers:** CSP (`script-src 'self'`; `style-src` allows inline because
+  print windows write `<style>`; Google Fonts allowed), X-Frame-Options
+  DENY, nosniff, Referrer-Policy, HSTS in production, `Cache-Control:
+  no-store` on `/api`. `trust proxy` is on in production (Render).
+- **Client:** `App.jsx` gates everything: checking -> `LandingPage` ->
+  `LoginPage` -> app. Any 401 from `api.js` returns to sign-in with a
+  notice. Username + "Sign out" in the header and on the workspace list.
 
 ## Major Features
 
@@ -490,12 +529,33 @@ client will need a login flow added ahead of `WorkspaceList.jsx`.
   but still not the same as an actual rendered browser check. On the
   user's own (Windows) machine, `npm run build` should work normally.
 
+**Added in diffs `0017`-`0020` (this session):**
+- `0017` Area units: every area (parcel total, plot, link "area
+  transferred") must have a unit from ACRE / KATHA / CHATTAK / SQ FEET /
+  DECIMAL. No default unit - the user must choose. Enforced client-side
+  (red picker, save blocked: `utils/units.js` `deedAreaErrors`/`needsUnit`)
+  and server-side (`server/src/utils/units.js`, checked in the deeds and
+  relationships routes, plus schema `enum`). Area value stays free text.
+  Shown as "2.5 ACRE" everywhere (cards, wires, lineage, table, prints,
+  Excel). Older unit-less data still displays; it must get a unit the next
+  time it's edited. Also: DeedSidebar now shows save errors (previously a
+  failed PUT was silent), saved-link popover now loads the existing note
+  (previously blank, so saving wiped it), DeedTableView converted from
+  Windows-1252 to UTF-8 and its ↑/↓ headers restored.
+- `0018` Relation type: purchaser/seller relative can be F/O, M/O, W/O,
+  H/O (`relation` field, dropdown in DeedForm). Relative's name is still
+  stored in `fatherName` (field name kept deliberately - see Important
+  Constraints). Missing relation = F/O (legacy data). Labels changed from
+  "Father's Name" to "Relative's Name" in search/print.
+- `0019` Card layout: DeedCard (and the poster-print card) now read top to
+  bottom Purchaser(s) -> deed details (number, ref, vol/page/office,
+  parcels/plots) -> Seller(s).
+- `0020` Landing page, sign-in, sessions - see Authentication section.
+
 **Not implemented:**
-- Authentication/authorization (explicitly deferred, see Important
-  Decisions)
-- Any deployment/hosting configuration (no Dockerfile, no CI, no
-  production build/serve setup beyond `vite build`) - explicitly
-  deprioritized by the user for now ("we have a lot of time")
+- Per-user data ownership / roles (all authorised users share everything)
+- Self-service password change / "forgot password" (admin uses the CLI)
+- Dockerfile / CI
 - Bulk import (e.g. migrating data out of the old Firebase version)
 - Any confirmation/undo beyond native `confirm()` dialogs
 
@@ -643,25 +703,34 @@ Server (`server/.env`, based on `server/.env.example`):
 - `MONGODB_URI` - Mongo connection string (local `mongodb://localhost:27017/deedtracker`
   or an Atlas SRV URI). **Required**, server exits on startup if missing.
 - `PORT` - defaults to `4000` if unset.
+- `NODE_ENV=production` - enables Secure cookies, HSTS, trust proxy.
+- `ADMIN_USERNAME` / `ADMIN_PASSWORD` - optional first-run admin account
+  (created only if missing; remove the password afterwards).
 
 No client-side `.env` is currently required (the Vite dev proxy hardcodes
 `http://localhost:4000` in `vite.config.js`).
 
-No secrets, API keys, or credentials of any kind currently exist in this
-repo or are needed beyond the Mongo connection string above.
+No secrets are committed. Runtime secrets: the Mongo URI and (first run
+only) `ADMIN_PASSWORD`.
 
 ## Deployment
 
-Not yet deployed. Current setup is dev-only: `npm run dev` for both
-`server/` (nodemon) and `client/` (Vite dev server with API proxy). No
-production build/serve path has been wired up (e.g. serving `client`'s
-`vite build` output from Express, or separate static hosting), no
-Dockerfile, no CI/CD pipeline, no hosting provider chosen.
+Render (`render.yaml`, free web service): root `npm run build` builds the
+client, `npm start` runs Express, which serves `client/dist` plus the API
+from one origin. Env vars on Render: `MONGODB_URI`, `NODE_ENV=production`,
+and `ADMIN_USERNAME`/`ADMIN_PASSWORD` for the first account (Render's free
+tier has no shell, so further users are added by running
+`npm run users -- add <name>` locally with `MONGODB_URI` pointed at the
+same Atlas database). No Dockerfile or CI.
 
 ## Important Constraints
 
-- Do not add authentication without the user's explicit go-ahead - it's a
-  deliberate v1 scope decision, not a gap to silently fill.
+- Do not add a public sign-up route - accounts are admin-issued only (the
+  user asked for "only authorised users").
+- Any new `/api` router must be mounted behind `requireAuth` in server.js,
+  and any new client call must go through `api.js` (it adds the CSRF header).
+- Area and plot area must keep their units (`areaUnit`,
+  `areaTransferredUnit`) - add both sides of `utils/units.js` together.
 - Do not rename existing Deed schema fields without updating all
   dependent files (`DeedForm.jsx`, `search.js`'s `TOPIC_FIELDS`,
   `export.js`'s column mapping) in the same change.

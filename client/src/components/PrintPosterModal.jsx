@@ -27,6 +27,7 @@ export default function PrintPosterModal({
         sourceKey: String(r.sourceDeedId),
         targetKey: String(r.targetDeedId),
         areaTransferred: r.areaTransferred,
+        areaTransferredUnit: r.areaTransferredUnit,
         _id: r._id,
       })),
     [relationships]

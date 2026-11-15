@@ -1,0 +1,1273 @@
+diff --git a/client/src/App.jsx b/client/src/App.jsx
+index ac45211..106c7c2 100644
+--- a/client/src/App.jsx
++++ b/client/src/App.jsx
+@@ -1,5 +1,14 @@
+-import { useState, useEffect } from "react";
+-import { api } from "./api";
++import { useState, useEffect, useCallback } from "react";
++import { api, setUnauthorizedHandler } from "./api";
++import LandingPage from "./components/LandingPage";
++import LoginPage from "./components/LoginPage";
++import {
++  isContinuingSession,
++  markSignedIn,
++  signOutEverywhere,
++  clearSignedIn,
++  setRemoteLogoutHandler,
++} from "./auth/tabSession";
+ import WorkspaceList from "./components/WorkspaceList";
+ import Canvas from "./components/Canvas";
+ import SearchWorkspace from "./components/SearchWorkspace";
+@@ -8,6 +17,12 @@ import DeedTableView from "./components/DeedTableView";
+ import CommandPalette from "./components/CommandPalette";
+ 
+ export default function App() {
++  // Auth gate: "checking" until we know; then "out" (landing/sign-in) or "in".
++  const [authStatus, setAuthStatus] = useState("checking");
++  const [user, setUser] = useState(null);
++  const [publicView, setPublicView] = useState("landing"); // "landing" | "login"
++  const [notice, setNotice] = useState("");
++
+   const [workspace, setWorkspace] = useState(null);
+   const [tab, setTab] = useState("canvas"); // "canvas" | "search" | "lineage" | "table"
+   const [selectedDeedId, setSelectedDeedId] = useState(null);
+@@ -27,8 +42,77 @@ export default function App() {
+     setTab("lineage");
+   };
+ 
++  const resetAppState = () => {
++    setWorkspace(null);
++    setTab("canvas");
++    setSelectedDeedId(null);
++    setPaletteOpen(false);
++  };
++
++  // Session ended underneath us (expired, idle timeout, signed out in another
++  // tab, or a 401 from any API call): back to the sign-in screen.
++  const handleSessionEnded = useCallback((message) => {
++    clearSignedIn();
++    setUser(null);
++    setAuthStatus("out");
++    setPublicView("login");
++    setNotice(message);
++    resetAppState();
++  }, []);
++
++  useEffect(() => {
++    setUnauthorizedHandler(() => handleSessionEnded("Your session has ended. Please sign in again."));
++    setRemoteLogoutHandler(() => handleSessionEnded("You were signed out."));
++    return () => setUnauthorizedHandler(null);
++  }, [handleSessionEnded]);
++
++  // On load: a reload (or another open DeedTracker tab) keeps the session;
++  // coming back after closing the site revokes any leftover session so the
++  // user has to sign in again.
++  useEffect(() => {
++    let cancelled = false;
++    (async () => {
++      const continuing = await isContinuingSession();
++      if (continuing) {
++        try {
++          const { user } = await api.me();
++          if (cancelled) return;
++          setUser(user);
++          setAuthStatus("in");
++          return;
++        } catch {
++          clearSignedIn();
++        }
++      } else {
++        await api.logout().catch(() => {});
++      }
++      if (!cancelled) setAuthStatus("out");
++    })();
++    return () => {
++      cancelled = true;
++    };
++  }, []);
++
++  const handleSignedIn = (u) => {
++    markSignedIn();
++    setNotice("");
++    setUser(u);
++    setAuthStatus("in");
++  };
++
++  const handleSignOut = async () => {
++    await api.logout().catch(() => {});
++    signOutEverywhere();
++    setUser(null);
++    setAuthStatus("out");
++    setPublicView("landing");
++    setNotice("");
++    resetAppState();
++  };
++
+   // Global keyboard shortcuts
+   useEffect(() => {
++    if (authStatus !== "in") return;
+     const handleKeyDown = (e) => {
+       if ((e.ctrlKey || e.metaKey) && e.key === "k") {
+         e.preventDefault();
+@@ -37,10 +121,45 @@ export default function App() {
+     };
+     window.addEventListener("keydown", handleKeyDown);
+     return () => window.removeEventListener("keydown", handleKeyDown);
+-  }, []);
++  }, [authStatus]);
++
++  if (authStatus === "checking") {
++    return (
++      <div className="min-h-screen bg-canvas flex items-center justify-center text-ink-faint text-sm">Loading…</div>
++    );
++  }
++
++  if (authStatus !== "in") {
++    return publicView === "login" ? (
++      <LoginPage
++        notice={notice}
++        onSignedIn={handleSignedIn}
++        onBack={() => {
++          setNotice("");
++          setPublicView("landing");
++        }}
++      />
++    ) : (
++      <LandingPage notice={notice} onSignIn={() => setPublicView("login")} />
++    );
++  }
++
++  const accountMenu = (
++    <div className="flex items-center gap-3 text-sm">
++      <span className="text-ink-faint hidden sm:inline" title="Signed in">
++        {user?.username}
++      </span>
++      <button
++        onClick={handleSignOut}
++        className="text-ink-muted hover:text-ink border border-border px-3 py-1.5 rounded-lg hover:bg-surface-raised transition-colors"
++      >
++        Sign out
++      </button>
++    </div>
++  );
+ 
+   if (!workspace) {
+-    return <WorkspaceList onOpen={setWorkspace} />;
++    return <WorkspaceList onOpen={setWorkspace} accountMenu={accountMenu} />;
+   }
+ 
+   return (
+@@ -91,6 +210,7 @@ export default function App() {
+             </svg>
+             <kbd className="text-[10px] bg-surface-raised border border-border rounded px-1.5 py-0.5">Ctrl+K</kbd>
+           </button>
++          {accountMenu}
+         </div>
+       </div>
+ 
+diff --git a/client/src/api.js b/client/src/api.js
+index 4b759d8..3a91333 100644
+--- a/client/src/api.js
++++ b/client/src/api.js
+@@ -1,18 +1,43 @@
+ const BASE = "/api";
+ 
++// Called whenever a data request comes back 401 (session expired, idle
++// timeout, signed out in another tab...). App.jsx registers a handler that
++// drops back to the sign-in screen.
++let unauthorizedHandler = null;
++export function setUnauthorizedHandler(fn) {
++  unauthorizedHandler = fn;
++}
++
+ async function request(path, options = {}) {
+   const res = await fetch(`${BASE}${path}`, {
+-    headers: { "Content-Type": "application/json" },
+     ...options,
++    credentials: "same-origin",
++    headers: {
++      "Content-Type": "application/json",
++      // Required by the server on every state-changing request (CSRF guard).
++      "X-Requested-With": "DeedTracker",
++      ...(options.headers || {}),
++    },
+   });
+   if (!res.ok) {
+     const body = await res.json().catch(() => ({}));
+-    throw new Error(body.error || `Request failed: ${res.status}`);
++    if (res.status === 401 && !path.startsWith("/auth/") && unauthorizedHandler) {
++      unauthorizedHandler();
++    }
++    const err = new Error(body.error || `Request failed: ${res.status}`);
++    err.status = res.status;
++    throw err;
+   }
+   return res.json();
+ }
+ 
+ export const api = {
++  // Auth - returns { user }
++  me: () => request("/auth/me"),
++  login: (username, password) =>
++    request("/auth/login", { method: "POST", body: JSON.stringify({ username, password }) }),
++  logout: () => request("/auth/logout", { method: "POST" }),
++
+   // Returns { workspaces, total, page, limit }
+   listWorkspaces: (page = 1, limit = 20) =>
+     request(`/workspaces?page=${page}&limit=${limit}`),
+diff --git a/client/src/auth/tabSession.js b/client/src/auth/tabSession.js
+new file mode 100644
+index 0000000..0925aba
+--- /dev/null
++++ b/client/src/auth/tabSession.js
+@@ -0,0 +1,101 @@
++// "Closing the website signs you out."
++//
++// The server's session cookie has no expiry, so the browser drops it when the
++// browser is closed. But closing just the DeedTracker tab(s) leaves the
++// browser - and the cookie - alive, and some browsers restore session cookies
++// on restart. So the client also tracks whether a signed-in DeedTracker tab
++// is still open:
++//
++//  - Each signed-in tab sets a sessionStorage marker (survives reloads of
++//    that tab, but not closing it) and answers "anyone signed in?" pings on a
++//    BroadcastChannel.
++//  - A freshly opened tab without the marker pings the other tabs. If one
++//    answers, it joins that session (so opening a second tab doesn't sign
++//    the first one out). If none answers, every DeedTracker tab was closed:
++//    the old session is revoked server-side and the user must sign in again.
++
++const MARK = "dt_tab_signed_in";
++const CHANNEL = "deedtracker-session";
++const PING_WAIT_MS = 250;
++
++let channel = null;
++let onRemoteLogout = null;
++
++function getChannel() {
++  if (channel || typeof BroadcastChannel === "undefined") return channel;
++  channel = new BroadcastChannel(CHANNEL);
++  channel.onmessage = (e) => {
++    const msg = e.data || {};
++    if (msg.type === "ping" && isMarked()) channel.postMessage({ type: "pong" });
++    if (msg.type === "logout") {
++      clearMark();
++      onRemoteLogout?.();
++    }
++  };
++  return channel;
++}
++
++function isMarked() {
++  try {
++    return sessionStorage.getItem(MARK) === "1";
++  } catch {
++    return false;
++  }
++}
++
++function clearMark() {
++  try {
++    sessionStorage.removeItem(MARK);
++  } catch {
++    /* storage unavailable - nothing to clear */
++  }
++}
++
++// Resolves true if this tab is continuing an existing signed-in session
++// (reload, or another DeedTracker tab is still open), false if the user
++// closed the site and came back.
++export function isContinuingSession() {
++  if (isMarked()) {
++    getChannel();
++    return Promise.resolve(true);
++  }
++  const ch = getChannel();
++  if (!ch) return Promise.resolve(false);
++  return new Promise((resolve) => {
++    let answered = false;
++    const listener = (e) => {
++      if (e.data?.type === "pong") answered = true;
++    };
++    ch.addEventListener("message", listener);
++    ch.postMessage({ type: "ping" });
++    setTimeout(() => {
++      ch.removeEventListener("message", listener);
++      if (answered) markSignedIn();
++      resolve(answered);
++    }, PING_WAIT_MS);
++  });
++}
++
++export function markSignedIn() {
++  try {
++    sessionStorage.setItem(MARK, "1");
++  } catch {
++    /* storage unavailable - falls back to cookie-only behaviour */
++  }
++  getChannel();
++}
++
++// Signing out in one tab signs out every open DeedTracker tab.
++export function signOutEverywhere() {
++  clearMark();
++  getChannel()?.postMessage({ type: "logout" });
++}
++
++export function clearSignedIn() {
++  clearMark();
++}
++
++export function setRemoteLogoutHandler(fn) {
++  onRemoteLogout = fn;
++  getChannel();
++}
+diff --git a/client/src/components/LandingPage.jsx b/client/src/components/LandingPage.jsx
+new file mode 100644
+index 0000000..61acff2
+--- /dev/null
++++ b/client/src/components/LandingPage.jsx
+@@ -0,0 +1,144 @@
++// Public landing page - the only thing a signed-out visitor can see besides
++// the sign-in form. No data is fetched here.
++
++const BRASS = "#c98a3b";
++const BRASS_SOFT = "#a9723a";
++const VERDIGRIS = "#4f9a8c";
++const SURFACE = "#1b2027";
++const BORDER_STRONG = "#3a4350";
++const INK = "#e9e6dc";
++const INK_MUTED = "#8d94a3";
++
++// Decorative lineage sketch: two source deeds converge into one, which then
++// splits into two - the converge/diverge idea the app is built around.
++function LineageSketch() {
++  const node = (x, y, label, sub, accent) => (
++    <g>
++      <rect x={x} y={y} width="150" height="54" rx="9" fill={SURFACE} stroke={BORDER_STRONG} />
++      <rect x={x} y={y + 9} width="3" height="36" rx="1.5" fill={accent} />
++      <text x={x + 16} y={y + 23} fontSize="13" fontFamily="Fraunces, Georgia, serif" fontWeight="600" fill={INK}>
++        {label}
++      </text>
++      <text x={x + 16} y={y + 41} fontSize="10.5" fontFamily="Inter, sans-serif" fill={INK_MUTED}>
++        {sub}
++      </text>
++    </g>
++  );
++  const wire = (x1, y1, x2, y2, dashed) => {
++    const my = (y1 + y2) / 2;
++    const d = `M ${x1} ${y1} C ${x1} ${my}, ${x2} ${my}, ${x2} ${y2}`;
++    return (
++      <g>
++        <path d={d} fill="none" stroke={BRASS} strokeWidth="6" opacity="0.14" style={{ filter: "blur(2px)" }} />
++        <path d={d} fill="none" stroke={dashed ? BRASS : BRASS_SOFT} strokeWidth="1.6" strokeDasharray={dashed ? "5,4" : undefined} />
++      </g>
++    );
++  };
++  return (
++    <svg viewBox="0 0 420 330" className="w-full max-w-[460px]" aria-hidden="true">
++      {wire(95, 64, 210, 138)}
++      {wire(325, 64, 210, 138)}
++      {wire(210, 192, 95, 266)}
++      {wire(210, 192, 325, 266, true)}
++      {node(20, 10, "Deed 1124", "2.40 ACRE", "#5c6373")}
++      {node(250, 10, "Deed 1187", "18 KATHA", "#5c6373")}
++      {node(135, 138, "Deed 2031", "Purchaser · Seller", VERDIGRIS)}
++      {node(20, 266, "Deed 2310", "1.20 ACRE", "#5c6373")}
++      {node(250, 266, "Deed 2356", "unsaved", BRASS)}
++    </svg>
++  );
++}
++
++const FEATURES = [
++  {
++    title: "Trace the full chain",
++    body: "Every deed is a node. Parcels that merge from several sellers or split among several buyers stay connected, back to the root deed.",
++  },
++  {
++    title: "Find any parcel",
++    body: "Search by khatiya, RS or LR plot, mouja, deed or volume number, or by any purchaser or seller, and see each match highlighted on the graph.",
++  },
++  {
++    title: "Export and print",
++    body: "Download a workspace to Excel, print individual deed records, or print the whole lineage as a tiled A4 poster.",
++  },
++];
++
++export default function LandingPage({ onSignIn, notice }) {
++  return (
++    <div
++      className="min-h-screen bg-canvas text-ink flex flex-col"
++      style={{ backgroundImage: "radial-gradient(#2b323c 1px, transparent 1px)", backgroundSize: "26px 26px" }}
++    >
++      <header className="border-b border-border bg-canvas/80 backdrop-blur-sm">
++        <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between">
++          <div className="flex items-center gap-2.5">
++            <span className="w-7 h-7 rounded-md border border-brass/50 bg-brass/10 flex items-center justify-center">
++              <span className="w-2 h-2 rounded-full bg-brass" />
++            </span>
++            <span className="font-serif text-lg font-semibold tracking-tight">DeedTracker</span>
++          </div>
++          <button
++            onClick={onSignIn}
++            className="text-sm font-medium border border-border-strong px-4 py-2 rounded-lg hover:bg-surface-raised transition-colors"
++          >
++            Sign in
++          </button>
++        </div>
++      </header>
++
++      <main className="flex-1">
++        <section className="max-w-6xl mx-auto px-6 pt-16 pb-14 grid lg:grid-cols-[1.1fr_1fr] gap-12 items-center">
++          <div className="animate-fade-in-up">
++            <p className="text-xs uppercase tracking-[0.2em] text-brass mb-5">Land deed lineage</p>
++            <h1 className="font-serif text-4xl sm:text-5xl leading-[1.08] font-semibold mb-6">
++              Every deed, every parcel,
++              <br />
++              <span className="text-ink-muted">every hand it passed through.</span>
++            </h1>
++            <p className="text-ink-muted text-base leading-relaxed max-w-xl mb-8">
++              DeedTracker records how land is bought, divided and combined over the years: who bought from whom,
++              which plots and khatiyas moved, and how much area changed hands, recorded in acres, katha, chattak,
++              square feet or decimal.
++            </p>
++            {notice && (
++              <div className="mb-6 max-w-xl text-sm bg-brass/10 border border-brass/30 text-brass rounded-lg px-4 py-3">
++                {notice}
++              </div>
++            )}
++            <div className="flex flex-wrap items-center gap-4">
++              <button
++                onClick={onSignIn}
++                className="bg-brass hover:bg-brass-soft text-canvas font-medium px-6 py-3 rounded-lg transition-colors active:scale-95 shadow-sm"
++              >
++                Sign in to DeedTracker
++              </button>
++              <span className="text-xs text-ink-faint">Authorised users only</span>
++            </div>
++          </div>
++          <div className="flex justify-center lg:justify-end animate-fade-in-up">
++            <LineageSketch />
++          </div>
++        </section>
++
++        <section className="max-w-6xl mx-auto px-6 pb-20">
++          <div className="grid md:grid-cols-3 gap-4">
++            {FEATURES.map((f) => (
++              <div key={f.title} className="bg-surface border border-border rounded-xl p-6">
++                <h2 className="font-serif text-lg font-semibold mb-2">{f.title}</h2>
++                <p className="text-sm text-ink-muted leading-relaxed">{f.body}</p>
++              </div>
++            ))}
++          </div>
++        </section>
++      </main>
++
++      <footer className="border-t border-border">
++        <div className="max-w-6xl mx-auto px-6 py-5 text-xs text-ink-faint flex flex-wrap gap-x-6 gap-y-1 justify-between">
++          <span>Private records system. Access is restricted to accounts issued by the administrator.</span>
++          <span>You are signed out automatically when you close DeedTracker.</span>
++        </div>
++      </footer>
++    </div>
++  );
++}
+diff --git a/client/src/components/LoginPage.jsx b/client/src/components/LoginPage.jsx
+new file mode 100644
+index 0000000..c522b4a
+--- /dev/null
++++ b/client/src/components/LoginPage.jsx
+@@ -0,0 +1,104 @@
++import { useState } from "react";
++import { api } from "../api";
++
++const inputCls =
++  "w-full border border-border-strong bg-canvas text-ink placeholder:text-ink-faint rounded-lg px-3.5 py-2.5 text-sm focus:outline-none focus:border-verdigris focus:ring-1 focus:ring-verdigris transition-colors";
++
++export default function LoginPage({ onSignedIn, onBack, notice }) {
++  const [username, setUsername] = useState("");
++  const [password, setPassword] = useState("");
++  const [error, setError] = useState("");
++  const [busy, setBusy] = useState(false);
++
++  const submit = async (e) => {
++    e.preventDefault();
++    if (!username.trim() || !password) {
++      setError("Enter your username and password.");
++      return;
++    }
++    setBusy(true);
++    setError("");
++    try {
++      const { user } = await api.login(username.trim(), password);
++      setPassword("");
++      onSignedIn(user);
++    } catch (err) {
++      setError(err.message || "Sign-in failed");
++      setPassword("");
++    } finally {
++      setBusy(false);
++    }
++  };
++
++  return (
++    <div
++      className="min-h-screen bg-canvas text-ink flex flex-col items-center justify-center px-4"
++      style={{ backgroundImage: "radial-gradient(#2b323c 1px, transparent 1px)", backgroundSize: "26px 26px" }}
++    >
++      <div className="w-full max-w-sm animate-fade-in-up">
++        <button onClick={onBack} className="text-sm text-ink-faint hover:text-ink-muted mb-6">
++          ← Back
++        </button>
++        <div className="bg-surface border border-border-strong rounded-2xl shadow-2xl p-8 relative overflow-hidden">
++          <div className="absolute left-0 top-6 bottom-6 w-1 rounded-r bg-brass" />
++          <h1 className="font-serif text-2xl font-semibold mb-1">Sign in</h1>
++          <p className="text-sm text-ink-muted mb-6">DeedTracker is restricted to authorised users.</p>
++
++          {notice && !error && (
++            <div className="mb-4 text-sm bg-brass/10 border border-brass/30 text-brass rounded-lg px-3 py-2">{notice}</div>
++          )}
++          {error && (
++            <div role="alert" className="mb-4 text-sm bg-brick/10 border border-brick/30 text-brick rounded-lg px-3 py-2">
++              {error}
++            </div>
++          )}
++
++          <form onSubmit={submit} className="space-y-4" autoComplete="on">
++            <div>
++              <label htmlFor="dt-username" className="block text-xs font-medium text-ink-muted mb-1.5 uppercase tracking-wider">
++                Username
++              </label>
++              <input
++                id="dt-username"
++                name="username"
++                autoComplete="username"
++                autoCapitalize="none"
++                spellCheck={false}
++                autoFocus
++                className={inputCls}
++                value={username}
++                onChange={(e) => setUsername(e.target.value)}
++              />
++            </div>
++            <div>
++              <label htmlFor="dt-password" className="block text-xs font-medium text-ink-muted mb-1.5 uppercase tracking-wider">
++                Password
++              </label>
++              <input
++                id="dt-password"
++                name="password"
++                type="password"
++                autoComplete="current-password"
++                className={inputCls}
++                value={password}
++                onChange={(e) => setPassword(e.target.value)}
++              />
++            </div>
++            <button
++              type="submit"
++              disabled={busy}
++              className="w-full bg-brass hover:bg-brass-soft text-canvas font-medium py-2.5 rounded-lg transition-colors active:scale-[0.98] disabled:opacity-60"
++            >
++              {busy ? "Signing in…" : "Sign in"}
++            </button>
++          </form>
++        </div>
++        <p className="text-xs text-ink-faint text-center mt-5 leading-relaxed">
++          No account? Ask your administrator.
++          <br />
++          You'll need to sign in again after closing DeedTracker.
++        </p>
++      </div>
++    </div>
++  );
++}
+diff --git a/client/src/components/WorkspaceList.jsx b/client/src/components/WorkspaceList.jsx
+index 805b75c..580954c 100644
+--- a/client/src/components/WorkspaceList.jsx
++++ b/client/src/components/WorkspaceList.jsx
+@@ -4,7 +4,7 @@ import { customConfirm } from "../utils/confirm";
+ 
+ const PAGE_SIZE = 20;
+ 
+-export default function WorkspaceList({ onOpen }) {
++export default function WorkspaceList({ onOpen, accountMenu = null }) {
+   const [workspaces, setWorkspaces] = useState([]);
+   const [total, setTotal] = useState(0);
+   const [page, setPage] = useState(1);
+@@ -70,7 +70,10 @@ export default function WorkspaceList({ onOpen }) {
+ 
+   return (
+     <div className="max-w-2xl mx-auto py-12 px-4">
+-      <h1 className="text-2xl font-semibold font-serif mb-6">DeedTracker — Workspaces</h1>
++      <div className="flex items-center justify-between gap-4 mb-6">
++        <h1 className="text-2xl font-semibold font-serif">DeedTracker — Workspaces</h1>
++        {accountMenu}
++      </div>
+ 
+       <form onSubmit={handleCreate} className="flex gap-2 mb-8">
+         <input
+diff --git a/render.yaml b/render.yaml
+index 20a8e3f..8d99810 100644
+--- a/render.yaml
++++ b/render.yaml
+@@ -10,3 +10,7 @@ services:
+         value: production
+       - key: MONGODB_URI
+         sync: false
++      - key: ADMIN_USERNAME
++        sync: false
++      - key: ADMIN_PASSWORD
++        sync: false
+diff --git a/server/.env.example b/server/.env.example
+index fc2d5c3..7f577d9 100644
+--- a/server/.env.example
++++ b/server/.env.example
+@@ -1,2 +1,11 @@
+ MONGODB_URI=mongodb://localhost:27017/deedtracker
+ PORT=4000
++
++# Set NODE_ENV=production when serving over HTTPS (enables Secure cookies, HSTS).
++# NODE_ENV=production
++
++# First-run admin account (only created if that username doesn't exist yet).
++# Remove ADMIN_PASSWORD after the first start. Min. 10 characters.
++# More users: npm run users -- add <username>
++ADMIN_USERNAME=
++ADMIN_PASSWORD=
+diff --git a/server/package.json b/server/package.json
+index 6544f22..30e2fbe 100644
+--- a/server/package.json
++++ b/server/package.json
+@@ -5,7 +5,8 @@
+   "main": "src/server.js",
+   "scripts": {
+     "start": "node src/server.js",
+-    "dev": "nodemon src/server.js"
++    "dev": "nodemon src/server.js",
++    "users": "node scripts/manage-users.js"
+   },
+   "dependencies": {
+     "cors": "^2.8.5",
+diff --git a/server/scripts/manage-users.js b/server/scripts/manage-users.js
+new file mode 100644
+index 0000000..e30d580
+--- /dev/null
++++ b/server/scripts/manage-users.js
+@@ -0,0 +1,115 @@
++#!/usr/bin/env node
++// Manage authorised DeedTracker users. There is no public sign-up page -
++// this script (or the ADMIN_USERNAME/ADMIN_PASSWORD bootstrap) is the only
++// way to create accounts. Uses MONGODB_URI from server/.env.
++//
++//   npm run users -- list
++//   npm run users -- add <username>        (prompts for the password)
++//   npm run users -- passwd <username>     (prompts; signs that user out everywhere)
++//   npm run users -- remove <username>     (deletes the user and their sessions)
++//   npm run users -- unlock <username>     (clears a failed-login lockout)
++//
++// To point it at a hosted database (e.g. Atlas used by Render), run it
++// locally with MONGODB_URI set to that connection string.
++require("dotenv").config({ path: require("path").join(__dirname, "../.env") });
++const readline = require("readline");
++const mongoose = require("mongoose");
++const { connectDB } = require("../src/utils/db");
++const User = require("../src/models/User");
++const Session = require("../src/models/Session");
++const { hashPassword, passwordProblem } = require("../src/utils/password");
++
++function promptHidden(question) {
++  return new Promise((resolve) => {
++    const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: true });
++    // Mask typed characters.
++    rl._writeToOutput = (s) => {
++      if (s.includes(question)) rl.output.write(s);
++      else rl.output.write("*".repeat(s.replace(/[\r\n]/g, "").length ? 1 : 0));
++    };
++    rl.question(question, (answer) => {
++      rl.close();
++      process.stdout.write("\n");
++      resolve(answer);
++    });
++  });
++}
++
++async function askNewPassword() {
++  // Non-interactive use (CI, piping): DT_PASSWORD env var.
++  if (process.env.DT_PASSWORD) return process.env.DT_PASSWORD;
++  const a = await promptHidden("New password: ");
++  const b = await promptHidden("Repeat password: ");
++  if (a !== b) throw new Error("Passwords do not match");
++  return a;
++}
++
++async function main() {
++  const [cmd, rawName] = process.argv.slice(2);
++  const username = (rawName || "").trim().toLowerCase();
++  if (!cmd || (cmd !== "list" && !username)) {
++    console.log("Usage: npm run users -- <list|add|passwd|remove|unlock> [username]");
++    process.exitCode = 1;
++    return;
++  }
++  await connectDB();
++
++  switch (cmd) {
++    case "list": {
++      const users = await User.find().sort({ username: 1 });
++      if (!users.length) console.log("(no users)");
++      users.forEach((u) =>
++        console.log(
++          `${u.username}\tlast sign-in: ${u.lastLoginAt ? u.lastLoginAt.toISOString() : "never"}` +
++            (u.lockUntil && u.lockUntil > new Date() ? "\tLOCKED" : "")
++        )
++      );
++      break;
++    }
++    case "add": {
++      if (await User.exists({ username })) throw new Error(`User '${username}' already exists`);
++      const password = await askNewPassword();
++      const problem = passwordProblem(password);
++      if (problem) throw new Error(problem);
++      await User.create({ username, passwordHash: await hashPassword(password) });
++      console.log(`Created user '${username}'.`);
++      break;
++    }
++    case "passwd": {
++      const user = await User.findOne({ username });
++      if (!user) throw new Error(`No user '${username}'`);
++      const password = await askNewPassword();
++      const problem = passwordProblem(password);
++      if (problem) throw new Error(problem);
++      user.passwordHash = await hashPassword(password);
++      user.failedLogins = 0;
++      user.lockUntil = null;
++      await user.save();
++      const { deletedCount } = await Session.deleteMany({ userId: user._id });
++      console.log(`Password changed for '${username}'. Signed out ${deletedCount} session(s).`);
++      break;
++    }
++    case "remove": {
++      const user = await User.findOneAndDelete({ username });
++      if (!user) throw new Error(`No user '${username}'`);
++      await Session.deleteMany({ userId: user._id });
++      console.log(`Removed user '${username}' and their sessions.`);
++      break;
++    }
++    case "unlock": {
++      const res = await User.updateOne({ username }, { $set: { failedLogins: 0, lockUntil: null } });
++      if (!res.matchedCount) throw new Error(`No user '${username}'`);
++      console.log(`Unlocked '${username}'.`);
++      break;
++    }
++    default:
++      throw new Error(`Unknown command '${cmd}'`);
++  }
++}
++
++main()
++  .catch((err) => {
++    console.error("Error:", err.message);
++    process.exitCode = 1;
++  })
++  .finally(() => mongoose.disconnect());
+diff --git a/server/src/middleware/auth.js b/server/src/middleware/auth.js
+new file mode 100644
+index 0000000..5b13cc8
+--- /dev/null
++++ b/server/src/middleware/auth.js
+@@ -0,0 +1,132 @@
++const crypto = require("crypto");
++const Session = require("../models/Session");
++const User = require("../models/User");
++
++const COOKIE_NAME = "dt_session";
++// Signed out after this long with no API activity...
++const IDLE_TIMEOUT_MS = 60 * 60 * 1000; // 1 hour
++// ...and never allowed to live longer than this, however active.
++const ABSOLUTE_TIMEOUT_MS = 12 * 60 * 60 * 1000; // 12 hours
++// Only write lastSeenAt back occasionally, not on every request.
++const TOUCH_INTERVAL_MS = 60 * 1000;
++
++const isProduction = () => process.env.NODE_ENV === "production";
++
++const hashToken = (token) => crypto.createHash("sha256").update(token).digest("hex");
++
++function parseCookies(header) {
++  const out = {};
++  if (!header) return out;
++  for (const part of header.split(";")) {
++    const idx = part.indexOf("=");
++    if (idx < 0) continue;
++    const key = part.slice(0, idx).trim();
++    const val = part.slice(idx + 1).trim();
++    if (!key) continue;
++    try {
++      out[key] = decodeURIComponent(val);
++    } catch {
++      out[key] = val;
++    }
++  }
++  return out;
++}
++
++// No Expires/Max-Age => a *session cookie*: the browser discards it when it
++// is closed, so the user has to sign in again. (The client additionally
++// signs out when the last DeedTracker tab is closed - see client/src/auth.)
++// HttpOnly: not readable from JavaScript. SameSite=Strict: never sent on
++// cross-site requests (CSRF). Secure: HTTPS-only in production.
++function sessionCookie(token) {
++  const parts = [`${COOKIE_NAME}=${encodeURIComponent(token)}`, "Path=/", "HttpOnly", "SameSite=Strict"];
++  if (isProduction()) parts.push("Secure");
++  return parts.join("; ");
++}
++
++function clearedCookie() {
++  const parts = [`${COOKIE_NAME}=`, "Path=/", "HttpOnly", "SameSite=Strict", "Max-Age=0"];
++  if (isProduction()) parts.push("Secure");
++  return parts.join("; ");
++}
++
++async function createSession(user, req, res) {
++  const token = crypto.randomBytes(32).toString("base64url");
++  await Session.create({
++    tokenHash: hashToken(token),
++    userId: user._id,
++    expiresAt: new Date(Date.now() + ABSOLUTE_TIMEOUT_MS),
++    userAgent: String(req.headers["user-agent"] || "").slice(0, 300),
++  });
++  res.setHeader("Set-Cookie", sessionCookie(token));
++}
++
++async function destroySession(req, res) {
++  const token = parseCookies(req.headers.cookie)[COOKIE_NAME];
++  if (token) await Session.deleteOne({ tokenHash: hashToken(token) });
++  res.setHeader("Set-Cookie", clearedCookie());
++}
++
++// Resolves the current user from the session cookie, or null. Expired/idle
++// sessions are deleted on sight.
++async function loadUser(req) {
++  const token = parseCookies(req.headers.cookie)[COOKIE_NAME];
++  if (!token || token.length > 200) return null;
++  const session = await Session.findOne({ tokenHash: hashToken(token) });
++  if (!session) return null;
++  const now = Date.now();
++  if (session.expiresAt.getTime() <= now || now - session.lastSeenAt.getTime() > IDLE_TIMEOUT_MS) {
++    await Session.deleteOne({ _id: session._id });
++    return null;
++  }
++  const user = await User.findById(session.userId);
++  if (!user) {
++    await Session.deleteOne({ _id: session._id });
++    return null;
++  }
++  if (now - session.lastSeenAt.getTime() > TOUCH_INTERVAL_MS) {
++    await Session.updateOne({ _id: session._id }, { $set: { lastSeenAt: new Date(now) } });
++  }
++  return user;
++}
++
++// Gate for every data route. 401 (not a redirect) - the SPA handles it by
++// returning to the sign-in screen.
++function requireAuth(req, res, next) {
++  loadUser(req)
++    .then((user) => {
++      if (!user) {
++        res.setHeader("Set-Cookie", clearedCookie());
++        return res.status(401).json({ error: "Please sign in" });
++      }
++      req.user = user;
++      next();
++    })
++    .catch(next);
++}
++
++// Defence in depth on top of SameSite=Strict: state-changing API requests
++// must carry a custom header. Browsers can't add custom headers to a
++// cross-site form post, and a cross-origin fetch that tries to is blocked by
++// CORS preflight (the server no longer allows cross-origin requests).
++function requireAppHeader(req, res, next) {
++  if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return next();
++  if (req.get("X-Requested-With") !== "DeedTracker") {
++    return res.status(403).json({ error: "Forbidden" });
++  }
++  next();
++}
++
++module.exports = {
++  COOKIE_NAME,
++  IDLE_TIMEOUT_MS,
++  ABSOLUTE_TIMEOUT_MS,
++  parseCookies,
++  hashToken,
++  sessionCookie,
++  clearedCookie,
++  createSession,
++  destroySession,
++  loadUser,
++  requireAuth,
++  requireAppHeader,
++};
+diff --git a/server/src/models/Session.js b/server/src/models/Session.js
+new file mode 100644
+index 0000000..6686756
+--- /dev/null
++++ b/server/src/models/Session.js
+@@ -0,0 +1,20 @@
++const mongoose = require("mongoose");
++
++// Server-side login session. The browser only ever holds a random token in
++// an HttpOnly cookie; the database stores just its SHA-256 hash, so a leaked
++// database dump can't be replayed as live sessions. Deleting a row (logout,
++// user removal) revokes that session immediately.
++const sessionSchema = new mongoose.Schema({
++  tokenHash: { type: String, required: true, unique: true },
++  userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, index: true },
++  createdAt: { type: Date, default: Date.now },
++  lastSeenAt: { type: Date, default: Date.now },
++  // Hard upper bound on the session's life; MongoDB's TTL monitor deletes
++  // expired rows automatically. Idle timeout is checked in middleware/auth.js.
++  expiresAt: { type: Date, required: true },
++  userAgent: { type: String, default: "" },
++});
++
++sessionSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
++
++module.exports = mongoose.model("Session", sessionSchema);
+diff --git a/server/src/models/User.js b/server/src/models/User.js
+new file mode 100644
+index 0000000..1d709e2
+--- /dev/null
++++ b/server/src/models/User.js
+@@ -0,0 +1,31 @@
++const mongoose = require("mongoose");
++
++// An authorised user. There is deliberately NO public sign-up route: accounts
++// are created by an administrator (scripts/manage-users.js, or the
++// ADMIN_USERNAME/ADMIN_PASSWORD bootstrap in server.js). All signed-in users
++// share the same workspaces - this is access control, not per-user data.
++const userSchema = new mongoose.Schema(
++  {
++    username: {
++      type: String,
++      required: true,
++      unique: true,
++      trim: true,
++      lowercase: true,
++      match: [/^[a-z0-9._@-]{3,64}$/, "Username must be 3-64 characters: letters, digits, . _ @ -"],
++    },
++    passwordHash: { type: String, required: true },
++    // Brute-force protection: after too many consecutive failures the
++    // account is locked until lockUntil (see routes/auth.js).
++    failedLogins: { type: Number, default: 0 },
++    lockUntil: { type: Date, default: null },
++    lastLoginAt: { type: Date, default: null },
++  },
++  { timestamps: true }
++);
++
++userSchema.methods.toPublic = function toPublic() {
++  return { _id: this._id, username: this.username };
++};
++
++module.exports = mongoose.model("User", userSchema);
+diff --git a/server/src/routes/auth.js b/server/src/routes/auth.js
+new file mode 100644
+index 0000000..497377e
+--- /dev/null
++++ b/server/src/routes/auth.js
+@@ -0,0 +1,106 @@
++const express = require("express");
++const User = require("../models/User");
++const asyncHandler = require("../utils/asyncHandler");
++const { verifyPassword, dummyHash } = require("../utils/password");
++const { createSession, destroySession, loadUser, clearedCookie } = require("../middleware/auth");
++
++const router = express.Router();
++
++// Account lockout: this many consecutive wrong passwords locks the account
++// for LOCK_MS, regardless of which IP the attempts came from.
++const MAX_FAILED = 5;
++const LOCK_MS = 15 * 60 * 1000;
++
++// Per-IP throttle (in-memory - fine for a single server instance). Limits
++// password guessing spread across many usernames from one address.
++const IP_WINDOW_MS = 15 * 60 * 1000;
++const IP_MAX_ATTEMPTS = 20;
++const ipAttempts = new Map(); // ip -> { count, resetAt }
++
++function ipLimited(ip) {
++  const now = Date.now();
++  const entry = ipAttempts.get(ip);
++  if (!entry || entry.resetAt <= now) {
++    ipAttempts.set(ip, { count: 1, resetAt: now + IP_WINDOW_MS });
++    return false;
++  }
++  entry.count += 1;
++  return entry.count > IP_MAX_ATTEMPTS;
++}
++// Keep the map from growing forever.
++setInterval(() => {
++  const now = Date.now();
++  for (const [ip, e] of ipAttempts) if (e.resetAt <= now) ipAttempts.delete(ip);
++}, IP_WINDOW_MS).unref();
++
++const INVALID = "Invalid username or password";
++
++// POST /api/auth/login  { username, password }
++router.post(
++  "/login",
++  asyncHandler(async (req, res) => {
++    if (ipLimited(req.ip)) {
++      return res.status(429).json({ error: "Too many sign-in attempts. Try again in 15 minutes." });
++    }
++    const username = typeof req.body?.username === "string" ? req.body.username.trim().toLowerCase() : "";
++    const password = typeof req.body?.password === "string" ? req.body.password : "";
++    if (!username || !password || username.length > 64 || password.length > 200) {
++      return res.status(400).json({ error: INVALID });
++    }
++
++    const user = await User.findOne({ username });
++    if (!user) {
++      await verifyPassword(password, await dummyHash()); // equalise timing
++      return res.status(401).json({ error: INVALID });
++    }
++
++    if (user.lockUntil && user.lockUntil.getTime() > Date.now()) {
++      return res.status(429).json({ error: "Account temporarily locked after too many failed attempts. Try again later." });
++    }
++
++    const ok = await verifyPassword(password, user.passwordHash);
++    if (!ok) {
++      const failed = (user.failedLogins || 0) + 1;
++      const update = { failedLogins: failed };
++      if (failed >= MAX_FAILED) {
++        update.failedLogins = 0;
++        update.lockUntil = new Date(Date.now() + LOCK_MS);
++      }
++      await User.updateOne({ _id: user._id }, { $set: update });
++      return res.status(401).json({ error: INVALID });
++    }
++
++    await User.updateOne(
++      { _id: user._id },
++      { $set: { failedLogins: 0, lockUntil: null, lastLoginAt: new Date() } }
++    );
++    // Drop any session this browser already had before issuing a fresh one.
++    await destroySession(req, res);
++    await createSession(user, req, res);
++    res.json({ user: user.toPublic() });
++  })
++);
++
++// POST /api/auth/logout
++router.post(
++  "/logout",
++  asyncHandler(async (req, res) => {
++    await destroySession(req, res);
++    res.json({ success: true });
++  })
++);
++
++// GET /api/auth/me -> { user } or 401
++router.get(
++  "/me",
++  asyncHandler(async (req, res) => {
++    const user = await loadUser(req);
++    if (!user) {
++      res.setHeader("Set-Cookie", clearedCookie());
++      return res.status(401).json({ error: "Not signed in" });
++    }
++    res.json({ user: user.toPublic() });
++  })
++);
++
++module.exports = router;
+diff --git a/server/src/server.js b/server/src/server.js
+index ac57f32..813fe07 100644
+--- a/server/src/server.js
++++ b/server/src/server.js
+@@ -1,27 +1,68 @@
+ require("dotenv").config();
+ const express = require("express");
+-const cors = require("cors");
+ const { connectDB } = require("./utils/db");
++const { requireAuth, requireAppHeader } = require("./middleware/auth");
++const { bootstrapAdmin } = require("./utils/bootstrapAdmin");
+ 
+ const workspacesRouter = require("./routes/workspaces");
+ const deedsRouter = require("./routes/deeds");
+ const relationshipsRouter = require("./routes/relationships");
+ const searchRouter = require("./routes/search");
+ const exportRouter = require("./routes/export");
++const authRouter = require("./routes/auth");
+ const path = require("path");
+ 
+ const app = express();
+-app.use(cors());
+-app.use(express.json({ limit: "5mb" }));
++app.disable("x-powered-by");
++// Behind Render's (or any) HTTPS proxy: trust the first hop so req.ip and
++// req.secure reflect the real client (used by login rate-limiting).
++if (process.env.NODE_ENV === "production") app.set("trust proxy", 1);
++
++// Security headers on every response. The app is served same-origin (Vite
++// proxies /api in dev, Express serves client/dist in production), so the
++// old wide-open cors() is gone - other sites can no longer call the API.
++app.use((req, res, next) => {
++  res.setHeader("X-Content-Type-Options", "nosniff");
++  res.setHeader("X-Frame-Options", "DENY");
++  res.setHeader("Referrer-Policy", "same-origin");
++  res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
++  res.setHeader(
++    "Content-Security-Policy",
++    [
++      "default-src 'self'",
++      "script-src 'self'",
++      // print.js / posterPrint.js write <style> blocks into print windows
++      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
++      "font-src 'self' https://fonts.gstatic.com",
++      "img-src 'self' data:",
++      "connect-src 'self'",
++      "frame-ancestors 'none'",
++      "base-uri 'self'",
++      "form-action 'self'",
++    ].join("; ")
++  );
++  if (process.env.NODE_ENV === "production") {
++    res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
++  }
++  if (req.path.startsWith("/api")) res.setHeader("Cache-Control", "no-store");
++  next();
++});
+ 
+-app.use("/api/workspaces", workspacesRouter);
+-app.use("/api/workspaces/:workspaceId/deeds", deedsRouter);
+-app.use("/api/workspaces/:workspaceId/relationships", relationshipsRouter);
+-app.use("/api/workspaces/:workspaceId/export", exportRouter);
+-app.use("/api/search", searchRouter);
++app.use(express.json({ limit: "5mb" }));
++app.use("/api", requireAppHeader);
+ 
++// Public API: sign-in/out and health check only.
++app.use("/api/auth", authRouter);
+ app.get("/api/health", (req, res) => res.json({ ok: true }));
+ 
++// Everything else requires a signed-in, authorised user.
++app.use("/api/workspaces", requireAuth, workspacesRouter);
++app.use("/api/workspaces/:workspaceId/deeds", requireAuth, deedsRouter);
++app.use("/api/workspaces/:workspaceId/relationships", requireAuth, relationshipsRouter);
++app.use("/api/workspaces/:workspaceId/export", requireAuth, exportRouter);
++app.use("/api/search", requireAuth, searchRouter);
++app.use("/api", (req, res) => res.status(404).json({ error: "Not found" }));
++
+ // Serve static frontend build from client/dist if present
+ const clientDistPath = path.join(__dirname, "../../client/dist");
+ app.use(express.static(clientDistPath));
+@@ -55,6 +96,7 @@ app.use((err, req, res, next) => {
+ const PORT = process.env.PORT || 4000;
+ 
+ connectDB()
++  .then(bootstrapAdmin)
+   .then(() => {
+     app.listen(PORT, () => console.log(`Server listening on port ${PORT}`));
+   })
+diff --git a/server/src/utils/bootstrapAdmin.js b/server/src/utils/bootstrapAdmin.js
+new file mode 100644
+index 0000000..f7557a8
+--- /dev/null
++++ b/server/src/utils/bootstrapAdmin.js
+@@ -0,0 +1,32 @@
++const User = require("../models/User");
++const { hashPassword, passwordProblem } = require("./password");
++
++// First-run account creation for hosts without a shell (e.g. Render's free
++// tier): if ADMIN_USERNAME and ADMIN_PASSWORD are set and that user doesn't
++// exist yet, create it. An existing user is never modified - change
++// passwords with scripts/manage-users.js. Remove ADMIN_PASSWORD from the
++// environment once the account exists.
++async function bootstrapAdmin() {
++  const username = (process.env.ADMIN_USERNAME || "").trim().toLowerCase();
++  const password = process.env.ADMIN_PASSWORD || "";
++  if (!username || !password) {
++    const count = await User.estimatedDocumentCount();
++    if (count === 0) {
++      console.warn(
++        "No users exist yet - nobody can sign in. Set ADMIN_USERNAME/ADMIN_PASSWORD " +
++          "or run: npm run users -- add <username>"
++      );
++    }
++    return;
++  }
++  if (await User.exists({ username })) return;
++  const problem = passwordProblem(password);
++  if (problem) {
++    console.error(`ADMIN_PASSWORD rejected: ${problem}. Admin user not created.`);
++    return;
++  }
++  await User.create({ username, passwordHash: await hashPassword(password) });
++  console.log(`Created user '${username}' from ADMIN_USERNAME/ADMIN_PASSWORD. You can now remove ADMIN_PASSWORD.`);
++}
++
++module.exports = { bootstrapAdmin };
+diff --git a/server/src/utils/password.js b/server/src/utils/password.js
+new file mode 100644
+index 0000000..635be96
+--- /dev/null
++++ b/server/src/utils/password.js
+@@ -0,0 +1,54 @@
++const crypto = require("crypto");
++const { promisify } = require("util");
++
++// Password hashing with Node's built-in scrypt (memory-hard, no native
++// dependency to compile on Windows/Render). Stored format:
++//   scrypt$<N>$<r>$<p>$<salt b64>$<hash b64>
++// so the cost parameters can be raised later without breaking old hashes.
++const scrypt = promisify(crypto.scrypt);
++const N = 16384;
++const R = 8;
++const P = 1;
++const KEYLEN = 64;
++const MAXMEM = 64 * 1024 * 1024;
++
++const MIN_PASSWORD_LENGTH = 10;
++
++function passwordProblem(password) {
++  if (typeof password !== "string" || password.length < MIN_PASSWORD_LENGTH) {
++    return `Password must be at least ${MIN_PASSWORD_LENGTH} characters`;
++  }
++  if (password.length > 200) return "Password is too long";
++  return null;
++}
++
++async function hashPassword(password) {
++  const salt = crypto.randomBytes(16);
++  const hash = await scrypt(password, salt, KEYLEN, { N, r: R, p: P, maxmem: MAXMEM });
++  return ["scrypt", N, R, P, salt.toString("base64"), hash.toString("base64")].join("$");
++}
++
++async function verifyPassword(password, stored) {
++  if (typeof password !== "string" || typeof stored !== "string") return false;
++  const parts = stored.split("$");
++  if (parts.length !== 6 || parts[0] !== "scrypt") return false;
++  const [, n, r, p, saltB64, hashB64] = parts;
++  const expected = Buffer.from(hashB64, "base64");
++  const actual = await scrypt(password, Buffer.from(saltB64, "base64"), expected.length, {
++    N: Number(n),
++    r: Number(r),
++    p: Number(p),
++    maxmem: MAXMEM,
++  });
++  return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
++}
++
++// Used when the username doesn't exist, so a failed login takes the same
++// time whether or not the account exists (no username enumeration by timing).
++let dummyHashPromise = null;
++function dummyHash() {
++  if (!dummyHashPromise) dummyHashPromise = hashPassword(crypto.randomBytes(16).toString("hex"));
++  return dummyHashPromise;
++}
++
++module.exports = { hashPassword, verifyPassword, passwordProblem, dummyHash, MIN_PASSWORD_LENGTH };

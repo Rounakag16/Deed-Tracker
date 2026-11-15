@@ -1,6 +1,7 @@
 const express = require("express");
 const Relationship = require("../models/Relationship");
 const asyncHandler = require("../utils/asyncHandler");
+const { areaUnitError } = require("../utils/units");
 
 const router = express.Router({ mergeParams: true });
 
@@ -34,7 +35,7 @@ function hasPath(adjacency, start, target) {
 }
 
 // POST /api/workspaces/:workspaceId/relationships
-// Body: { relationships: [ { sourceDeedId, targetDeedId, areaTransferred, note }, ... ] }
+// Body: { relationships: [ { sourceDeedId, targetDeedId, areaTransferred, areaTransferredUnit, note }, ... ] }
 // Supports creating several edges at once - "connect mode" batches its picks
 // and sends them all when you hit Save.
 //
@@ -57,6 +58,11 @@ router.post(
     const selfLoop = incoming.find((r) => String(r.sourceDeedId) === String(r.targetDeedId));
     if (selfLoop) {
       return res.status(400).json({ error: "A deed cannot derive from itself" });
+    }
+
+    for (const r of incoming) {
+      const unitErr = areaUnitError(r.areaTransferred, r.areaTransferredUnit, "Area transferred");
+      if (unitErr) return res.status(400).json({ error: unitErr });
     }
 
     const existing = await Relationship.find({ workspaceId }, "sourceDeedId targetDeedId");
@@ -95,15 +101,20 @@ router.post(
 );
 
 // PUT /api/workspaces/:workspaceId/relationships/:relationshipId
-// Only areaTransferred and note are editable — source/target/workspace are
+// Only areaTransferred(+Unit) and note are editable — source/target/workspace are
 // structural and shouldn't change after creation.
 router.put(
   "/:relationshipId",
   asyncHandler(async (req, res) => {
     const { workspaceId, relationshipId } = req.params;
-    const { areaTransferred, note } = req.body;
+    const { areaTransferred, areaTransferredUnit, note } = req.body;
+    if (areaTransferred !== undefined || areaTransferredUnit !== undefined) {
+      const unitErr = areaUnitError(areaTransferred, areaTransferredUnit, "Area transferred");
+      if (unitErr) return res.status(400).json({ error: unitErr });
+    }
     const updates = {};
     if (areaTransferred !== undefined) updates.areaTransferred = areaTransferred;
+    if (areaTransferredUnit !== undefined) updates.areaTransferredUnit = areaTransferredUnit;
     if (note !== undefined) updates.note = note;
     const rel = await Relationship.findOneAndUpdate(
       { _id: relationshipId, workspaceId },

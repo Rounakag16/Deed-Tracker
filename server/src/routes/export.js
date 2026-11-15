@@ -7,6 +7,19 @@ const asyncHandler = require("../utils/asyncHandler");
 
 const router = express.Router({ mergeParams: true });
 
+const formatArea = (value, unit) => {
+  const v = (value ?? "").toString().trim();
+  if (!v) return "";
+  return unit ? `${v} ${unit}` : v;
+};
+
+// "Ram (F/O Shyam)" - relation defaults to F/O for deeds saved before the
+// relation field existed.
+const personText = (p) => {
+  const rel = (p.fatherName || "").trim();
+  return rel ? `${p.name} (${p.relation || "F/O"} ${rel})` : p.name;
+};
+
 function deedLabel(deed) {
   const num = deed.deedInfo?.deedNumber || "(no deed no.)";
   const buyer = deed.purchasers?.[0]?.name || "";
@@ -98,8 +111,8 @@ router.get(
       volumeNumber: deed.deedInfo?.volumeNumber || "",
       pageNumber: deed.deedInfo?.pageNumber || "",
       officeNumber: deed.deedInfo?.officeNumber || "",
-      purchasers: (deed.purchasers || []).map((p) => p.name).filter(Boolean).join(", "),
-      sellers: (deed.sellers || []).map((s) => s.name).filter(Boolean).join(", "),
+      purchasers: (deed.purchasers || []).filter((p) => p.name).map(personText).join(", "),
+      sellers: (deed.sellers || []).filter((s) => s.name).map(personText).join(", "),
       mouja: (deed.landParcels || []).map((lp) => lp.mouja).filter(Boolean).join(", "),
       sheetNo: (deed.landParcels || []).map((lp) => lp.sheetNo).filter(Boolean).join(", "),
       khatiya: (deed.landParcels || [])
@@ -114,7 +127,7 @@ router.get(
         .flatMap((lp) => (lp.plots || []).map((p) => p.lr))
         .filter(Boolean)
         .join(", "),
-      area: (deed.landParcels || []).map((lp) => lp.area).filter(Boolean).join(", "),
+      area: (deed.landParcels || []).map((lp) => formatArea(lp.area, lp.areaUnit)).filter(Boolean).join(", "),
       rootAncestors: roots.length ? roots.join(" | ") : "(this is a root deed)",
     });
   }
@@ -135,7 +148,7 @@ router.get(
     relSheet.addRow({
       source: source ? deedLabel(source) : "(deleted deed)",
       target: target ? deedLabel(target) : "(deleted deed)",
-      area: rel.areaTransferred || "",
+      area: formatArea(rel.areaTransferred, rel.areaTransferredUnit),
       note: rel.note || "",
     });
   }

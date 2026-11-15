@@ -1,8 +1,12 @@
-const blankPerson = () => ({ name: "", fatherName: "" });
+import { AREA_UNITS, needsUnit } from "../utils/units";
+import { RELATIONS, relationOf, DEFAULT_RELATION } from "../utils/relations";
+
+const blankPerson = () => ({ name: "", fatherName: "", relation: DEFAULT_RELATION });
 const blankKhatiya = () => ({ number: "" });
-const blankPlot = () => ({ rs: "", lr: "", area: "" });
+const blankPlot = () => ({ rs: "", lr: "", area: "", areaUnit: "" });
 const blankParcel = () => ({
   area: "",
+  areaUnit: "",
   mouja: "",
   sheetNo: "",
   khatiyas: [blankKhatiya()],
@@ -27,6 +31,43 @@ const removeCls =
 const addLinkCls =
   "inline-flex items-center text-xs font-medium text-verdigris hover:text-verdigris/80 transition-all duration-300 active:scale-95 mt-2 bg-verdigris/10 hover:bg-verdigris/20 px-3 py-1.5 rounded-md";
 const sectionLabelCls = "text-sm font-semibold text-ink mb-3 pb-1 border-b border-border";
+const selectCls =
+  "border bg-canvas text-ink rounded-md px-2 py-2 text-xs focus:outline-none focus:ring-1 transition-all duration-300 shadow-sm";
+
+// Area value + mandatory unit picker. The unit has no default on purpose:
+// the user must actively choose one of AREA_UNITS. If a value is typed but
+// no unit picked, the picker turns brick-red and save is blocked (client-
+// side in Canvas/DeedSidebar, and again on the server).
+function AreaInput({ value, unit, onValueChange, onUnitChange, placeholder, className = "" }) {
+  const missing = needsUnit(value, unit);
+  return (
+    <div className={`flex gap-1 ${className}`}>
+      <input
+        className={`${inputCls} min-w-0`}
+        placeholder={placeholder}
+        value={value || ""}
+        onChange={(e) => onValueChange(e.target.value)}
+      />
+      <select
+        className={`${selectCls} shrink-0 w-[92px] ${
+          missing
+            ? "border-brick text-brick focus:border-brick focus:ring-brick"
+            : "border-border-strong focus:border-verdigris focus:ring-verdigris"
+        }`}
+        value={unit || ""}
+        onChange={(e) => onUnitChange(e.target.value)}
+        title={missing ? "Select a unit for this area" : "Area unit"}
+      >
+        <option value="" disabled={!!unit}>Unit…</option>
+        {AREA_UNITS.map((u) => (
+          <option key={u} value={u}>
+            {u}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
 
 function PersonListEditor({ label, people, onChange }) {
   const update = (i, field, value) => {
@@ -39,19 +80,29 @@ function PersonListEditor({ label, people, onChange }) {
       <div className="space-y-3">
         {people.map((p, i) => (
           <div key={i} className="flex items-start gap-2 group">
-            <div className="flex-1 grid grid-cols-2 gap-2">
-              <div>
+            <div className="flex-1 min-w-0 space-y-2">
+              <input
+                className={inputCls}
+                placeholder="Name"
+                value={p.name}
+                onChange={(e) => update(i, "name", e.target.value)}
+              />
+              <div className="flex gap-2">
+                <select
+                  className={`${selectCls} shrink-0 w-[132px] border-border-strong focus:border-verdigris focus:ring-verdigris`}
+                  value={relationOf(p)}
+                  onChange={(e) => update(i, "relation", e.target.value)}
+                  title="Relation to the person named here"
+                >
+                  {RELATIONS.map((r) => (
+                    <option key={r.value} value={r.value}>
+                      {r.label}
+                    </option>
+                  ))}
+                </select>
                 <input
-                  className={inputCls}
-                  placeholder="Name"
-                  value={p.name}
-                  onChange={(e) => update(i, "name", e.target.value)}
-                />
-              </div>
-              <div>
-                <input
-                  className={inputCls}
-                  placeholder="Father's Name"
+                  className={`${inputCls} min-w-0`}
+                  placeholder="Relative's Name"
                   value={p.fatherName}
                   onChange={(e) => update(i, "fatherName", e.target.value)}
                 />
@@ -104,16 +155,17 @@ function LandParcelEditor({ parcels, onChange }) {
               </button>
             )}
             
-            <div className="grid grid-cols-3 gap-3 mb-4">
-              <div>
-                <label className={labelCls}>Total Area</label>
-                <input
-                  className={inputCls}
-                  placeholder="e.g. 10 Acres"
-                  value={parcel.area}
-                  onChange={(e) => updateParcel(i, "area", e.target.value)}
-                />
-              </div>
+            <div className="mb-3">
+              <label className={labelCls}>Total Area</label>
+              <AreaInput
+                value={parcel.area}
+                unit={parcel.areaUnit}
+                placeholder="e.g. 10"
+                onValueChange={(v) => updateParcel(i, "area", v)}
+                onUnitChange={(u) => updateParcel(i, "areaUnit", u)}
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3 mb-4">
               <div>
                 <label className={labelCls}>Mouja</label>
                 <input
@@ -180,9 +232,10 @@ function LandParcelEditor({ parcels, onChange }) {
               <label className={labelCls}>Plots (RS / LR / Area)</label>
               <div className="space-y-2">
                 {parcel.plots.map((pl, pi) => (
-                  <div key={pi} className="flex gap-2 items-center group/plot">
+                  <div key={pi} className="flex gap-2 items-start group/plot pb-2 border-b border-border/50 last:border-0 last:pb-0">
+                    <div className="flex-1 min-w-0 grid grid-cols-2 gap-2">
                     <input
-                      className={`flex-1 ${inputCls}`}
+                      className={`min-w-0 ${inputCls}`}
                       placeholder="RS Plot"
                       value={pl.rs}
                       onChange={(e) =>
@@ -195,7 +248,7 @@ function LandParcelEditor({ parcels, onChange }) {
                       }
                     />
                     <input
-                      className={`flex-1 ${inputCls}`}
+                      className={`min-w-0 ${inputCls}`}
                       placeholder="LR Plot"
                       value={pl.lr}
                       onChange={(e) =>
@@ -207,22 +260,28 @@ function LandParcelEditor({ parcels, onChange }) {
                         )
                       }
                     />
-                    <input
-                      className={`flex-1 ${inputCls}`}
-                      placeholder="Plot Area"
+                    <AreaInput
+                      className="col-span-2 min-w-0"
                       value={pl.area}
-                      onChange={(e) =>
+                      unit={pl.areaUnit}
+                      placeholder="Plot Area"
+                      onValueChange={(v) =>
                         updatePlots(
                           i,
-                          parcel.plots.map((pp, idx) =>
-                            idx === pi ? { ...pp, area: e.target.value } : pp
-                          )
+                          parcel.plots.map((pp, idx) => (idx === pi ? { ...pp, area: v } : pp))
+                        )
+                      }
+                      onUnitChange={(u) =>
+                        updatePlots(
+                          i,
+                          parcel.plots.map((pp, idx) => (idx === pi ? { ...pp, areaUnit: u } : pp))
                         )
                       }
                     />
+                    </div>
                     <button
                       type="button"
-                      className={`${removeCls} opacity-0 group-hover/plot:opacity-100 focus:opacity-100`}
+                      className={`mt-1 ${removeCls} opacity-0 group-hover/plot:opacity-100 focus:opacity-100`}
                       disabled={parcel.plots.length <= 1}
                       onClick={() => updatePlots(i, parcel.plots.filter((_, idx) => idx !== pi))}
                     >

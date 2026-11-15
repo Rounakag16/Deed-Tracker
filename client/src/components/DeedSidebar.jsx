@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import DeedForm from "./DeedForm";
+import { deedAreaErrors } from "../utils/units";
 
 // Full deed detail/edit panel, shown alongside the canvas when a card is
 // selected. This owns the same local-edit-buffering pattern DeedCard.jsx
@@ -14,6 +15,7 @@ export default function DeedSidebar({ deed, isDraft, onChange, onSave, onDelete,
   const [localDeed, setLocalDeed] = useState(deed);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
 
   useEffect(() => {
     if (!dirty) setLocalDeed(deed);
@@ -35,16 +37,27 @@ export default function DeedSidebar({ deed, isDraft, onChange, onSave, onDelete,
   };
 
   const handleSaveClick = async () => {
+    const unitErrors = deedAreaErrors(localDeed);
+    if (unitErrors.length) {
+      setSaveError(unitErrors.join(" · "));
+      return;
+    }
     setSaving(true);
+    setSaveError("");
     try {
       await onSave(localDeed);
       setDirty(false);
+    } catch (e) {
+      // Previously a failed PUT (e.g. a server-side validation 400) was an
+      // unhandled rejection with no feedback - surface it instead.
+      setSaveError(e.message || "Could not save changes");
     } finally {
       setSaving(false);
     }
   };
 
   const handleDiscardClick = () => {
+    setSaveError("");
     setLocalDeed(deed);
     setDirty(false);
   };
@@ -75,6 +88,12 @@ export default function DeedSidebar({ deed, isDraft, onChange, onSave, onDelete,
       <div className="flex-1 min-h-0 overflow-y-auto p-4">
         <DeedForm deed={displayDeed} onChange={handleFormChange} />
       </div>
+
+      {saveError && (
+        <div className="mx-4 mt-3 bg-brick/10 border border-brick/30 text-brick px-3 py-2 rounded-lg text-xs shrink-0">
+          {saveError}
+        </div>
+      )}
 
       <div className="flex items-center gap-2 p-4 border-t border-border shrink-0">
         {!isDraft && dirty && (

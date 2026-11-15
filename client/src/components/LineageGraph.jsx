@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import { computeLayers, computePositions } from "../layout";
 import { deedLabel } from "../utils/deedLabel";
+import { formatArea } from "../utils/units";
 
 const NODE_W = 190;
 const NODE_H = 60;
@@ -209,7 +210,7 @@ export default function LineageGraph({ workspace, onBack, initialSelectedId }) {
                 />
                 {e.areaTransferred && (
                   <text x={(x1 + x2) / 2} y={midY - 4} fontSize="10" fill={C_INK_MUTED} textAnchor="middle">
-                    {e.areaTransferred}
+                    {formatArea(e.areaTransferred, e.areaTransferredUnit)}
                   </text>
                 )}
               </g>
@@ -311,7 +312,7 @@ export default function LineageGraph({ workspace, onBack, initialSelectedId }) {
               </div>
               <div>
                 <dt className="text-xs text-ink-faint">Total Area</dt>
-                <dd>{selectedDeed.landParcels?.map((lp) => lp.area).filter(Boolean).join(", ") || "—"}</dd>
+                <dd>{selectedDeed.landParcels?.map((lp) => formatArea(lp.area, lp.areaUnit)).filter(Boolean).join(", ") || "—"}</dd>
               </div>
             </dl>
 
@@ -333,7 +334,7 @@ export default function LineageGraph({ workspace, onBack, initialSelectedId }) {
                         >
                           {src ? deedLabel(src) : "(deleted deed)"}
                         </button>
-                        {r.areaTransferred ? ` — ${r.areaTransferred}` : ""}
+                        {r.areaTransferred ? ` — ${formatArea(r.areaTransferred, r.areaTransferredUnit)}` : ""}
                       </li>
                     );
                   })}
@@ -359,7 +360,7 @@ export default function LineageGraph({ workspace, onBack, initialSelectedId }) {
                         >
                           {tgt ? deedLabel(tgt) : "(deleted deed)"}
                         </button>
-                        {r.areaTransferred ? ` — ${r.areaTransferred}` : ""}
+                        {r.areaTransferred ? ` — ${formatArea(r.areaTransferred, r.areaTransferredUnit)}` : ""}
                       </li>
                     );
                   })}

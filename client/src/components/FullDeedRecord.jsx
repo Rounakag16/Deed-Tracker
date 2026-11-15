@@ -188,7 +188,7 @@ export default function FullDeedRecord({
               <thead className="bg-surface-raised border-b border-border text-ink-muted">
                 <tr>
                   <th className="py-2 px-3 font-semibold uppercase text-[10px] tracking-wider">Name</th>
-                  <th className="py-2 px-3 font-semibold uppercase text-[10px] tracking-wider">Father's Name</th>
+                  <th className="py-2 px-3 font-semibold uppercase text-[10px] tracking-wider">Relative's Name</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
@@ -234,7 +234,7 @@ export default function FullDeedRecord({
               <thead className="bg-surface-raised border-b border-border text-ink-muted">
                 <tr>
                   <th className="py-2 px-3 font-semibold uppercase text-[10px] tracking-wider">Name</th>
-                  <th className="py-2 px-3 font-semibold uppercase text-[10px] tracking-wider">Father's Name</th>
+                  <th className="py-2 px-3 font-semibold uppercase text-[10px] tracking-wider">Relative's Name</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">

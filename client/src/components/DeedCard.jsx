@@ -1,8 +1,12 @@
 import { isValueMatch } from "../utils/highlightSearch";
+import { formatArea } from "../utils/units";
+import { relationOf } from "../utils/relations";
 
 // DeedCard.jsx - Displays the complete details of a deed directly
 // inside the card on the visual graph canvas, with precise in-place
-// highlighting on matching values.
+// highlighting on matching values. Layout, top to bottom:
+// Purchaser(s) -> deed details (number, registration, parcels) -> Seller(s).
+// posterPrint.js's renderPrintCardHtml mirrors this order for printing.
 export default function DeedCard({
   deed,
   isDraft,
@@ -22,7 +26,7 @@ export default function DeedCard({
   const sellers = deed.sellers || [];
   const landParcels = deed.landParcels || [];
 
-  const totalAreas = landParcels.map((lp) => lp.area).filter(Boolean);
+  const totalAreas = landParcels.map((lp) => formatArea(lp.area, lp.areaUnit)).filter(Boolean);
   const hasConnections = parentCount > 0 || childCount > 0;
 
   // Track distinct highlight colors
@@ -106,6 +110,36 @@ export default function DeedCard({
     );
   };
 
+  // One party block (Purchaser or Seller): name, then "<relation> <relative>".
+  const renderParties = (label, people, nameKey, relativeKey, countCls) => {
+    const named = people.filter((p) => p.name || p.fatherName);
+    return (
+      <div className="bg-canvas/40 border border-border/70 rounded-lg p-2 text-xs">
+        <div className="text-[10px] uppercase font-semibold text-ink-faint pb-1 mb-1 border-b border-border/60 flex items-center justify-between">
+          <span>{named.length > 1 ? `${label}s` : label}</span>
+          <span className={`font-mono text-[9px] ${countCls}`}>{named.length}</span>
+        </div>
+        {named.length > 0 ? (
+          <div className="space-y-1 max-h-28 overflow-y-auto">
+            {named.map((p, idx) => (
+              <div key={idx} className="text-[11px] leading-tight flex flex-wrap items-baseline gap-x-1.5">
+                <span className="font-medium text-ink">{highlightVal(p.name, nameKey) || "—"}</span>
+                {p.fatherName && (
+                  <span className="text-[10px] text-ink-muted">
+                    <span className="text-ink-faint">{relationOf(p)} </span>
+                    {highlightVal(p.fatherName, relativeKey)}
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>
+        ) : (
+          <span className="text-ink-faint italic text-[11px]">—</span>
+        )}
+      </div>
+    );
+  };
+
   // Bar color for default / draft / selection
   const defaultBarColor = isSelected
     ? "before:bg-verdigris"
@@ -153,151 +187,89 @@ export default function DeedCard({
         </div>
       )}
 
-      {/* 1. Header: Deed Number + Reference Title + Area badge + Lineage counts */}
-      <div className="flex justify-between items-start mb-2 pb-1.5 border-b border-border/80">
-        <div className="min-w-0 pr-2">
-          <div className="flex items-center gap-1.5">
-            <h3 className="font-bold font-serif text-ink text-base truncate">
-              Deed No. {highlightVal(summary, "deedNo")}
-            </h3>
-            {isDraft && (
-              <span className="text-brass text-xs font-sans font-normal px-1.5 py-0.2 bg-brass/10 rounded border border-brass/20">
-                (unsaved)
+      {/* Layout (top → bottom): Purchaser · Deed details · Seller */}
+
+      {/* 1. Purchaser(s) */}
+      {renderParties("Purchaser", purchasers, "purchaser", "purchaserFather", "text-verdigris")}
+
+      {/* 2. Deed details */}
+      <div className="my-2.5 bg-canvas/40 border border-border/70 rounded-lg p-2.5">
+        <div className="flex justify-between items-start mb-2 pb-1.5 border-b border-border/80">
+          <div className="min-w-0 pr-2">
+            <div className="flex items-center gap-1.5">
+              <h3 className="font-bold font-serif text-ink text-base truncate">
+                Deed No. {highlightVal(summary, "deedNo")}
+              </h3>
+              {isDraft && (
+                <span className="text-brass text-xs font-sans font-normal px-1.5 py-0.2 bg-brass/10 rounded border border-brass/20">
+                  (unsaved)
+                </span>
+              )}
+            </div>
+            {title && (
+              <p className="text-xs text-ink-muted truncate mt-0.5 font-sans">
+                <span className="text-ink-faint mr-1">Ref:</span>
+                <span className="italic">{highlightVal(title, "title")}</span>
+              </p>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {hasConnections && (
+              <span className="text-[10px] text-ink-faint bg-surface-raised border border-border rounded px-1.5 py-0.5 font-mono">
+                {parentCount > 0 && <span title={`${parentCount} source deed(s)`}>↑{parentCount}</span>}
+                {parentCount > 0 && childCount > 0 && " "}
+                {childCount > 0 && <span title={`${childCount} derived deed(s)`}>↓{childCount}</span>}
+              </span>
+            )}
+            {totalAreas.length > 0 && (
+              <span
+                className="text-xs font-medium px-2 py-0.5 rounded-full"
+                style={{
+                  backgroundColor: "rgba(79, 154, 140, 0.12)",
+                  color: "#4f9a8c",
+                  border: "1px solid rgba(79, 154, 140, 0.25)",
+                }}
+              >
+                {totalAreas.join(" + ")}
               </span>
             )}
           </div>
-
-          {title && (
-            <p className="text-xs text-ink-muted truncate mt-0.5 font-sans">
-              <span className="text-ink-faint mr-1">Ref:</span>
-              <span className="italic">{highlightVal(title, "title")}</span>
-            </p>
-          )}
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          {hasConnections && (
-            <span className="text-[10px] text-ink-faint bg-surface-raised border border-border rounded px-1.5 py-0.5 font-mono">
-              {parentCount > 0 && <span title={`${parentCount} source deed(s)`}>↑{parentCount}</span>}
-              {parentCount > 0 && childCount > 0 && " "}
-              {childCount > 0 && <span title={`${childCount} derived deed(s)`}>↓{childCount}</span>}
+        <div className="grid grid-cols-3 gap-1.5 bg-canvas/70 border border-border/80 rounded-lg p-2 text-xs mb-2">
+          <div>
+            <span className="text-[9px] uppercase font-semibold text-ink-faint block">Vol. No.</span>
+            <span className="font-mono text-ink text-[11px] truncate block">
+              {highlightVal(vol, "volumeNo") || "—"}
             </span>
-          )}
-          {totalAreas.length > 0 && (
-            <span
-              className="text-xs font-medium px-2 py-0.5 rounded-full"
-              style={{
-                backgroundColor: "rgba(79, 154, 140, 0.12)",
-                color: "#4f9a8c",
-                border: "1px solid rgba(79, 154, 140, 0.25)",
-              }}
-            >
-              {totalAreas.join(" + ")}
+          </div>
+          <div>
+            <span className="text-[9px] uppercase font-semibold text-ink-faint block">Page No.</span>
+            <span className="font-mono text-ink text-[11px] truncate block">
+              {highlightVal(page, "pageNo") || "—"}
             </span>
-          )}
-        </div>
-      </div>
-
-      {/* 2. Registration Details Grid */}
-      <div className="grid grid-cols-4 gap-1.5 bg-canvas/70 border border-border/80 rounded-lg p-2 text-xs mb-2.5">
-        <div>
-          <span className="text-[9px] uppercase font-semibold text-ink-faint block">Deed No.</span>
-          <span className="font-mono text-ink text-[11px] truncate block">
-            {highlightVal(deedInfo.deedNumber, "deedNo") || "—"}
-          </span>
-        </div>
-        <div>
-          <span className="text-[9px] uppercase font-semibold text-ink-faint block">Vol. No.</span>
-          <span className="font-mono text-ink text-[11px] truncate block">
-            {highlightVal(vol, "volumeNo") || "—"}
-          </span>
-        </div>
-        <div>
-          <span className="text-[9px] uppercase font-semibold text-ink-faint block">Page No.</span>
-          <span className="font-mono text-ink text-[11px] truncate block">
-            {highlightVal(page, "pageNo") || "—"}
-          </span>
-        </div>
-        <div>
-          <span className="text-[9px] uppercase font-semibold text-ink-faint block">Office</span>
-          <span className="font-mono text-ink text-[11px] truncate block" title={office || ""}>
-            {highlightVal(office, "officeNo") || "—"}
-          </span>
-        </div>
-      </div>
-
-      {/* 3. Parties: Purchasers (To) and Sellers (From) */}
-      <div className="grid grid-cols-2 gap-3 text-xs mb-2.5">
-        {/* Purchasers (To) */}
-        <div className="bg-canvas/40 border border-border/70 rounded-lg p-2 space-y-1">
-          <div className="text-[10px] uppercase font-semibold text-ink-faint pb-1 border-b border-border/60 flex items-center justify-between">
-            <span>To (Purchasers)</span>
-            <span className="font-mono text-[9px] text-verdigris">{purchasers.length}</span>
           </div>
-          <div className="space-y-1.5 max-h-28 overflow-y-auto">
-            {purchasers.length > 0 ? (
-              purchasers.map((p, idx) => (
-                <div key={idx} className="text-[11px] leading-tight">
-                  <div className="font-medium text-ink">
-                    {highlightVal(p.name, "purchaser") || "—"}
-                  </div>
-                  {p.fatherName && (
-                    <div className="text-[10px] text-ink-muted">
-                      <span className="text-ink-faint">s/o </span>
-                      {highlightVal(p.fatherName, "purchaserFather")}
-                    </div>
-                  )}
-                </div>
-              ))
-            ) : (
-              <span className="text-ink-faint italic text-[11px]">—</span>
-            )}
+          <div>
+            <span className="text-[9px] uppercase font-semibold text-ink-faint block">Office</span>
+            <span className="font-mono text-ink text-[11px] truncate block" title={office || ""}>
+              {highlightVal(office, "officeNo") || "—"}
+            </span>
           </div>
         </div>
 
-        {/* Sellers (From) */}
-        <div className="bg-canvas/40 border border-border/70 rounded-lg p-2 space-y-1">
-          <div className="text-[10px] uppercase font-semibold text-ink-faint pb-1 border-b border-border/60 flex items-center justify-between">
-            <span>From (Sellers)</span>
-            <span className="font-mono text-[9px] text-brass">{sellers.length}</span>
-          </div>
-          <div className="space-y-1.5 max-h-28 overflow-y-auto">
-            {sellers.length > 0 ? (
-              sellers.map((s, idx) => (
-                <div key={idx} className="text-[11px] leading-tight">
-                  <div className="font-medium text-ink">
-                    {highlightVal(s.name, "seller") || "—"}
-                  </div>
-                  {s.fatherName && (
-                    <div className="text-[10px] text-ink-muted">
-                      <span className="text-ink-faint">s/o </span>
-                      {highlightVal(s.fatherName, "sellerFather")}
-                    </div>
-                  )}
-                </div>
-              ))
-            ) : (
-              <span className="text-ink-faint italic text-[11px]">—</span>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* 4. Land Parcels & Plots Breakdown */}
-      {landParcels.length > 0 && (
-        <div className="space-y-2 mb-1">
-          <div className="text-[10px] uppercase font-semibold text-ink-faint pb-0.5 border-b border-border/60 flex items-center justify-between">
-            <span>Land Parcels &amp; Plots</span>
-            <span className="font-mono text-[9px]">{landParcels.length} parcel(s)</span>
-          </div>
-
+        {landParcels.length > 0 && (
           <div className="space-y-2">
+            <div className="text-[10px] uppercase font-semibold text-ink-faint pb-0.5 border-b border-border/60 flex items-center justify-between">
+              <span>Land Parcels &amp; Plots</span>
+              <span className="font-mono text-[9px]">{landParcels.length} parcel(s)</span>
+            </div>
+
             {landParcels.map((lp, idx) => (
               <div
                 key={idx}
                 className="bg-canvas/50 border border-border/70 rounded-lg p-2 text-xs space-y-1.5"
               >
-                {/* Parcel Location & Area */}
                 <div className="flex items-center justify-between text-[11px]">
                   <div className="flex items-center gap-1 text-ink-muted font-medium truncate">
                     <svg className="w-3 h-3 text-ink-faint shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -314,15 +286,15 @@ export default function DeedCard({
                   {lp.area && (
                     <span className="font-mono text-[10px] text-verdigris bg-verdigris/10 px-1.5 py-0.2 rounded">
                       {highlightVal(lp.area, "area")}
+                      {lp.areaUnit ? ` ${lp.areaUnit}` : ""}
                     </span>
                   )}
                 </div>
 
-                {/* Khatiyas */}
-                {(lp.khatiyas || []).length > 0 && (
+                {(lp.khatiyas || []).some((k) => k.number) && (
                   <div className="text-[10px] text-ink-faint flex items-center gap-1 flex-wrap">
                     <span className="font-semibold uppercase tracking-wider text-[9px]">Khatiyas:</span>
-                    {(lp.khatiyas || []).map((k, ki) => (
+                    {(lp.khatiyas || []).filter((k) => k.number).map((k, ki) => (
                       <span
                         key={ki}
                         className="bg-surface-raised border border-border/60 text-ink px-1 rounded font-mono text-[10px]"
@@ -333,7 +305,6 @@ export default function DeedCard({
                   </div>
                 )}
 
-                {/* Plots Table (RS / LR / Area) */}
                 {(lp.plots || []).length > 0 && (
                   <div className="border border-border/60 rounded overflow-hidden">
                     <table className="w-full text-left text-[10px]">
@@ -354,7 +325,7 @@ export default function DeedCard({
                               {highlightVal(pl.lr, "plotNoLR") || "—"}
                             </td>
                             <td className="py-0.5 px-2 text-ink-muted">
-                              {highlightVal(pl.area, "area") || "—"}
+                              {pl.area ? <>{highlightVal(pl.area, "area")}{pl.areaUnit ? ` ${pl.areaUnit}` : ""}</> : "—"}
                             </td>
                           </tr>
                         ))}
@@ -365,8 +336,11 @@ export default function DeedCard({
               </div>
             ))}
           </div>
-        </div>
-      )}
+        )}
+      </div>
+
+      {/* 3. Seller(s) */}
+      {renderParties("Seller", sellers, "seller", "sellerFather", "text-brass")}
     </div>
   );
 }

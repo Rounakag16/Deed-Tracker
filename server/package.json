@@ -5,7 +5,8 @@
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
-    "dev": "nodemon src/server.js"
+    "dev": "nodemon src/server.js",
+    "users": "node scripts/manage-users.js"
   },
   "dependencies": {
     "cors": "^2.8.5",

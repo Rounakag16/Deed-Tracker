@@ -6,6 +6,8 @@
 
 import { computeLayers, computePositions } from "../layout";
 import { isValueMatch } from "./highlightSearch";
+import { formatArea } from "./units";
+import { relationOf } from "./relations";
 
 const MM_TO_PX = 3.7795275591; // 1 mm in CSS pixels at 96 DPI
 
@@ -150,7 +152,10 @@ export function computePosterGrid(bounds, options = {}) {
   };
 }
 
-// Generates the print-optimized HTML for a single deed card
+const unitSuffixHtml = (unit) => (unit ? ` ${escapeHtml(unit)}` : "");
+
+// Generates the print-optimized HTML for a single deed card.
+// Same order as DeedCard.jsx: Purchaser(s) -> deed details -> Seller(s).
 function renderPrintCardHtml(deed, pos, scale = 1, highlightHits = null, hasAnyActiveHighlights = false) {
   const deedInfo = deed.deedInfo || {};
   const deedNum = deedInfo.deedNumber || "(no deed no.)";
@@ -162,7 +167,7 @@ function renderPrintCardHtml(deed, pos, scale = 1, highlightHits = null, hasAnyA
   const purchasers = deed.purchasers || [];
   const sellers = deed.sellers || [];
   const landParcels = deed.landParcels || [];
-  const totalAreas = landParcels.map((lp) => lp.area).filter(Boolean);
+  const totalAreas = landParcels.map((lp) => formatArea(lp.area, lp.areaUnit)).filter(Boolean);
 
   const distinctColors = highlightHits ? [...new Set(highlightHits.map((h) => h.color))] : [];
   const hasHits = distinctColors.length > 0;
@@ -176,21 +181,23 @@ function renderPrintCardHtml(deed, pos, scale = 1, highlightHits = null, hasAnyA
   const highlightedOffice = highlightValHtml(office, "officeNo", highlightHits);
 
   const purchasersHtml = purchasers
+    .filter((p) => p.name || p.fatherName)
     .map(
       (p) => `
     <div style="margin-bottom: 2px;">
       <strong>${highlightValHtml(p.name, "purchaser", highlightHits) || "—"}</strong>
-      ${p.fatherName ? `<span style="color: #475569; font-size: 9px;"> s/o ${highlightValHtml(p.fatherName, "purchaserFather", highlightHits)}</span>` : ""}
+      ${p.fatherName ? `<span style="color: #475569; font-size: 9px;"> ${escapeHtml(relationOf(p))} ${highlightValHtml(p.fatherName, "purchaserFather", highlightHits)}</span>` : ""}
     </div>`
     )
     .join("");
 
   const sellersHtml = sellers
+    .filter((s) => s.name || s.fatherName)
     .map(
       (s) => `
     <div style="margin-bottom: 2px;">
       <strong>${highlightValHtml(s.name, "seller", highlightHits) || "—"}</strong>
-      ${s.fatherName ? `<span style="color: #475569; font-size: 9px;"> s/o ${highlightValHtml(s.fatherName, "sellerFather", highlightHits)}</span>` : ""}
+      ${s.fatherName ? `<span style="color: #475569; font-size: 9px;"> ${escapeHtml(relationOf(s))} ${highlightValHtml(s.fatherName, "sellerFather", highlightHits)}</span>` : ""}
     </div>`
     )
     .join("");
@@ -200,7 +207,7 @@ function renderPrintCardHtml(deed, pos, scale = 1, highlightHits = null, hasAnyA
       (lp) => {
         const highlightedMouja = highlightValHtml(lp.mouja, "mouja", highlightHits);
         const highlightedSheet = highlightValHtml(lp.sheetNo, "sheetNo", highlightHits);
-        const highlightedArea = highlightValHtml(lp.area, "area", highlightHits);
+        const highlightedArea = highlightValHtml(lp.area, "area", highlightHits) + unitSuffixHtml(lp.areaUnit);
         const khatiyasHtml = (lp.khatiyas || [])
           .map((k) => highlightValHtml(k.number, "khatiyaNo", highlightHits))
           .filter(Boolean)
@@ -212,7 +219,7 @@ function renderPrintCardHtml(deed, pos, scale = 1, highlightHits = null, hasAnyA
           <tr>
             <td style="padding: 1px 4px; border: 1px solid #cbd5e1; font-weight: 600;">${highlightValHtml(pl.rs, "plotNoRS", highlightHits) || "—"}</td>
             <td style="padding: 1px 4px; border: 1px solid #cbd5e1;">${highlightValHtml(pl.lr, "plotNoLR", highlightHits) || "—"}</td>
-            <td style="padding: 1px 4px; border: 1px solid #cbd5e1;">${highlightValHtml(pl.area, "area", highlightHits) || "—"}</td>
+            <td style="padding: 1px 4px; border: 1px solid #cbd5e1;">${pl.area ? highlightValHtml(pl.area, "area", highlightHits) + unitSuffixHtml(pl.areaUnit) : "—"}</td>
           </tr>`
           )
           .join("");
@@ -271,33 +278,33 @@ function renderPrintCardHtml(deed, pos, scale = 1, highlightHits = null, hasAnyA
 
   return `
     <div class="card" style="position: absolute; left: ${pos.x}px; top: ${pos.y}px; width: 420px; box-sizing: border-box; background: ${cardBg}; border: ${cardBorder}; border-radius: 6px; padding: 8px 10px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif; color: #111; box-shadow: 1px 2px 4px rgba(0,0,0,0.06); opacity: ${cardOpacity};">
-      <div style="display: flex; justify-content: space-between; align-items: baseline; border-bottom: 1.5px solid #222; padding-bottom: 3px; margin-bottom: 4px;">
-        <div>
-          <span style="font-family: Georgia, serif; font-size: 13.5px; font-weight: 700; color: #000;">Deed No. ${highlightedDeedNum}</span>
-          ${title ? `<div style="font-size: 9.5px; color: #555; font-style: italic;">${highlightedTitle}</div>` : ""}
-        </div>
-        ${totalAreas.length > 0 ? `<span style="font-size: 10px; font-weight: 700; background: #e6f4ea; border: 1px solid #a8dab5; color: #137333; padding: 1px 5px; border-radius: 3px;">${totalAreas.join(" + ")}</span>` : ""}
+      <div style="background: #fafafa; border: 1px solid #eee; border-radius: 3px; padding: 4px; font-size: 10px; margin-bottom: 4px;">
+        <div style="font-size: 8px; font-weight: 700; text-transform: uppercase; color: #0284c7; border-bottom: 1px solid #e0e0e0; margin-bottom: 2px; padding-bottom: 1px;">${purchasers.filter((p) => p.name || p.fatherName).length > 1 ? "Purchasers" : "Purchaser"}</div>
+        ${purchasersHtml || `<span style="color: #888; font-size: 9px;">—</span>`}
       </div>
 
-      <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; background: #f8f9fa; border: 1px solid #e2e8f0; border-radius: 4px; padding: 3px 4px; margin-bottom: 4px; font-size: 9px;">
-        <div><span style="color: #666; font-size: 8px; text-transform: uppercase; display: block;">Deed</span><strong>${highlightedDeedNum}</strong></div>
-        <div><span style="color: #666; font-size: 8px; text-transform: uppercase; display: block;">Vol</span><strong>${highlightedVol}</strong></div>
-        <div><span style="color: #666; font-size: 8px; text-transform: uppercase; display: block;">Pg</span><strong>${highlightedPage}</strong></div>
-        <div><span style="color: #666; font-size: 8px; text-transform: uppercase; display: block;">Office</span><strong>${highlightedOffice}</strong></div>
+      <div style="border: 1px solid #e2e8f0; border-radius: 4px; padding: 4px 5px; margin-bottom: 4px;">
+        <div style="display: flex; justify-content: space-between; align-items: baseline; border-bottom: 1.5px solid #222; padding-bottom: 3px; margin-bottom: 4px;">
+          <div>
+            <span style="font-family: Georgia, serif; font-size: 13.5px; font-weight: 700; color: #000;">Deed No. ${highlightedDeedNum}</span>
+            ${title ? `<div style="font-size: 9.5px; color: #555; font-style: italic;">${highlightedTitle}</div>` : ""}
+          </div>
+          ${totalAreas.length > 0 ? `<span style="font-size: 10px; font-weight: 700; background: #e6f4ea; border: 1px solid #a8dab5; color: #137333; padding: 1px 5px; border-radius: 3px;">${escapeHtml(totalAreas.join(" + "))}</span>` : ""}
+        </div>
+
+        <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; background: #f8f9fa; border: 1px solid #e2e8f0; border-radius: 4px; padding: 3px 4px; margin-bottom: 4px; font-size: 9px;">
+          <div><span style="color: #666; font-size: 8px; text-transform: uppercase; display: block;">Vol</span><strong>${highlightedVol}</strong></div>
+          <div><span style="color: #666; font-size: 8px; text-transform: uppercase; display: block;">Pg</span><strong>${highlightedPage}</strong></div>
+          <div><span style="color: #666; font-size: 8px; text-transform: uppercase; display: block;">Office</span><strong>${highlightedOffice}</strong></div>
+        </div>
+
+        ${parcelsHtml ? `<div style="background: #fafafa; border: 1px solid #eee; border-radius: 3px; padding: 4px;">${parcelsHtml}</div>` : ""}
       </div>
 
-      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; font-size: 10px; margin-bottom: 4px;">
-        <div style="background: #fafafa; border: 1px solid #eee; border-radius: 3px; padding: 4px;">
-          <div style="font-size: 8px; font-weight: 700; text-transform: uppercase; color: #0284c7; border-bottom: 1px solid #e0e0e0; margin-bottom: 2px; padding-bottom: 1px;">To (Purchasers)</div>
-          ${purchasersHtml || `<span style="color: #888; font-size: 9px;">—</span>`}
-        </div>
-        <div style="background: #fafafa; border: 1px solid #eee; border-radius: 3px; padding: 4px;">
-          <div style="font-size: 8px; font-weight: 700; text-transform: uppercase; color: #c2410c; border-bottom: 1px solid #e0e0e0; margin-bottom: 2px; padding-bottom: 1px;">From (Sellers)</div>
-          ${sellersHtml || `<span style="color: #888; font-size: 9px;">—</span>`}
-        </div>
+      <div style="background: #fafafa; border: 1px solid #eee; border-radius: 3px; padding: 4px; font-size: 10px;">
+        <div style="font-size: 8px; font-weight: 700; text-transform: uppercase; color: #c2410c; border-bottom: 1px solid #e0e0e0; margin-bottom: 2px; padding-bottom: 1px;">${sellers.filter((s) => s.name || s.fatherName).length > 1 ? "Sellers" : "Seller"}</div>
+        ${sellersHtml || `<span style="color: #888; font-size: 9px;">—</span>`}
       </div>
-
-      ${parcelsHtml ? `<div style="background: #fafafa; border: 1px solid #eee; border-radius: 3px; padding: 4px;">${parcelsHtml}</div>` : ""}
       ${hitPillsHtml}
     </div>
   `;
@@ -324,6 +331,7 @@ export function printTiledPoster(deeds, relationships, workspaceName, options = 
     sourceKey: String(r.sourceDeedId),
     targetKey: String(r.targetDeedId),
     areaTransferred: r.areaTransferred,
+    areaTransferredUnit: r.areaTransferredUnit,
     _id: r._id,
   }));
 
@@ -387,7 +395,7 @@ export function printTiledPoster(deeds, relationships, workspaceName, options = 
       return `
         <g>
           <path d="M ${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}" fill="none" stroke="#0f172a" stroke-width="2" marker-end="url(#arrow)" />
-          ${e.areaTransferred ? `<rect x="${(x1 + x2) / 2 - 25}" y="${midY - 14}" width="50" height="15" rx="3" fill="#fff" stroke="#94a3b8" stroke-width="1"/><text x="${(x1 + x2) / 2}" y="${midY - 3}" font-size="9" font-family="-apple-system, sans-serif" font-weight="bold" fill="#0f172a" text-anchor="middle">${escapeHtml(e.areaTransferred)}</text>` : ""}
+          ${e.areaTransferred ? `<rect x="${(x1 + x2) / 2 - 25}" y="${midY - 14}" width="50" height="15" rx="3" fill="#fff" stroke="#94a3b8" stroke-width="1"/><text x="${(x1 + x2) / 2}" y="${midY - 3}" font-size="9" font-family="-apple-system, sans-serif" font-weight="bold" fill="#0f172a" text-anchor="middle">${escapeHtml(formatArea(e.areaTransferred, e.areaTransferredUnit))}</text>` : ""}
         </g>
       `;
     })

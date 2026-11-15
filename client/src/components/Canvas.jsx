@@ -8,6 +8,7 @@ import { computeLayers, computePositions } from "../layout";
 import { customConfirm } from "../utils/confirm";
 import { deedLabel } from "../utils/deedLabel";
 import { printDeed, printWorkspace } from "../utils/print";
+import { AREA_UNITS, deedAreaErrors, formatArea, needsUnit } from "../utils/units";
 
 let tempIdCounter = 0;
 const nextTempId = () => `draft_${++tempIdCounter}`;
@@ -36,7 +37,7 @@ export default function Canvas({ workspace, onView }) {
   const [savedDeeds, setSavedDeeds] = useState([]);
   const [savedRelationships, setSavedRelationships] = useState([]);
   const [draftDeeds, setDraftDeeds] = useState([]); // { _tempId, ...deedFields }
-  const [pendingEdges, setPendingEdges] = useState([]); // { sourceKey, targetKey, areaTransferred, note }
+  const [pendingEdges, setPendingEdges] = useState([]); // { sourceKey, targetKey, areaTransferred, areaTransferredUnit, note }
   const [edgeDraft, setEdgeDraft] = useState(null); // { sourceKey, targetKey } awaiting area/note confirm
   const [isDragging, setIsDragging] = useState(false);
   const [dragPos, setDragPos] = useState(null);
@@ -134,6 +135,8 @@ export default function Canvas({ workspace, onView }) {
         sourceKey: String(r.sourceDeedId),
         targetKey: String(r.targetDeedId),
         areaTransferred: r.areaTransferred,
+        areaTransferredUnit: r.areaTransferredUnit,
+        note: r.note,
         _id: r._id,
         saved: true,
       })),
@@ -336,7 +339,7 @@ export default function Canvas({ workspace, onView }) {
           setError("These two deeds are already linked.");
           setTimeout(() => setError(""), 3000);
         } else {
-          setEdgeDraft({ sourceKey, targetKey, areaTransferred: "", note: "" });
+          setEdgeDraft({ sourceKey, targetKey, areaTransferred: "", areaTransferredUnit: "", note: "" });
         }
       }
     };
@@ -597,7 +600,7 @@ export default function Canvas({ workspace, onView }) {
     };
     
     setDraftDeeds((prev) => [...prev, childDeed]);
-    setPendingEdges((prev) => [...prev, { sourceKey: parentKey, targetKey: tempId, areaTransferred: "", note: "" }]);
+    setPendingEdges((prev) => [...prev, { sourceKey: parentKey, targetKey: tempId, areaTransferred: "", areaTransferredUnit: "", note: "" }]);
     
     setSidebarDirty(false);
     setSelectedKey(tempId);
@@ -682,11 +685,22 @@ export default function Canvas({ workspace, onView }) {
       popX: x,
       popY: y,
       editArea: edge.areaTransferred || "",
+      editAreaUnit: edge.areaTransferredUnit || "",
       editNote: edge.note || "",
     });
   };
 
   const handleSaveAll = async () => {
+    const unitErrors = [
+      ...draftDeeds.flatMap(deedAreaErrors),
+      ...pendingEdges
+        .filter((e) => needsUnit(e.areaTransferred, e.areaTransferredUnit))
+        .map((e) => `Link ${labelForKey(e.sourceKey)} → ${labelForKey(e.targetKey)}: select a unit for the area transferred`),
+    ];
+    if (unitErrors.length) {
+      setError(unitErrors.join(" · "));
+      return;
+    }
     setSaving(true);
     setError("");
     try {
@@ -703,6 +717,7 @@ export default function Canvas({ workspace, onView }) {
           sourceDeedId: idMap[e.sourceKey] || e.sourceKey,
           targetDeedId: idMap[e.targetKey] || e.targetKey,
           areaTransferred: e.areaTransferred,
+          areaTransferredUnit: e.areaTransferredUnit || "",
           note: e.note,
         }));
         await api.createRelationships(workspace._id, resolved);
@@ -873,9 +888,14 @@ export default function Canvas({ workspace, onView }) {
               <div className="flex gap-3 mb-4">
                 <input
                   className="flex-1 border border-border-strong bg-canvas hover:bg-surface/50 text-ink placeholder:text-ink-faint rounded-md px-3 py-2 focus:outline-none focus:border-verdigris focus:ring-1 focus:ring-verdigris focus:bg-canvas transition-all duration-300 shadow-sm"
-                  placeholder="Area/share transferred (optional)"
+                  placeholder="Area transferred (optional)"
                   value={edgeDraft.areaTransferred}
                   onChange={(e) => setEdgeDraft({ ...edgeDraft, areaTransferred: e.target.value })}
+                />
+                <UnitSelect
+                  value={edgeDraft.areaTransferredUnit}
+                  missing={needsUnit(edgeDraft.areaTransferred, edgeDraft.areaTransferredUnit)}
+                  onChange={(u) => setEdgeDraft({ ...edgeDraft, areaTransferredUnit: u })}
                 />
                 <input
                   className="flex-1 border border-border-strong bg-canvas hover:bg-surface/50 text-ink placeholder:text-ink-faint rounded-md px-3 py-2 focus:outline-none focus:border-verdigris focus:ring-1 focus:ring-verdigris focus:bg-canvas transition-all duration-300 shadow-sm"
@@ -885,7 +905,12 @@ export default function Canvas({ workspace, onView }) {
                 />
               </div>
               <div className="flex gap-2">
-                <button onClick={confirmEdgeDraft} className="bg-verdigris hover:bg-verdigris/90 text-canvas font-medium px-4 py-2 rounded-md transition-all duration-300 active:scale-95 shadow-sm">
+                <button
+                  onClick={confirmEdgeDraft}
+                  disabled={needsUnit(edgeDraft.areaTransferred, edgeDraft.areaTransferredUnit)}
+                  title={needsUnit(edgeDraft.areaTransferred, edgeDraft.areaTransferredUnit) ? "Select a unit for the area first" : undefined}
+                  className="bg-verdigris hover:bg-verdigris/90 text-canvas font-medium px-4 py-2 rounded-md transition-all duration-300 active:scale-95 shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                >
                   Add this link
                 </button>
                 <button onClick={() => setEdgeDraft(null)} className="px-4 py-2 text-ink-muted hover:text-ink border border-transparent hover:border-border rounded-md transition-all duration-300 active:scale-95">
@@ -1039,7 +1064,7 @@ export default function Canvas({ workspace, onView }) {
                           textAnchor="middle"
                           style={{ pointerEvents: "none" }}
                         >
-                          {e.areaTransferred}
+                          {formatArea(e.areaTransferred, e.areaTransferredUnit)}
                         </text>
                       )}
                     </g>
@@ -1145,12 +1170,19 @@ export default function Canvas({ workspace, onView }) {
                       <span className="text-ink font-medium">{labelForKey(selectedEdge.targetKey)}</span>
                     </p>
                     <div className="space-y-2 mb-3">
-                      <input
-                        className="w-full border border-border-strong bg-canvas text-ink placeholder:text-ink-faint rounded px-2.5 py-1.5 text-sm focus:outline-none focus:border-brass"
-                        placeholder="Area/share transferred"
-                        value={selectedEdge.editArea}
-                        onChange={(ev) => setSelectedEdge({ ...selectedEdge, editArea: ev.target.value })}
-                      />
+                      <div className="flex gap-2">
+                        <input
+                          className="flex-1 min-w-0 border border-border-strong bg-canvas text-ink placeholder:text-ink-faint rounded px-2.5 py-1.5 text-sm focus:outline-none focus:border-brass"
+                          placeholder="Area transferred"
+                          value={selectedEdge.editArea}
+                          onChange={(ev) => setSelectedEdge({ ...selectedEdge, editArea: ev.target.value })}
+                        />
+                        <UnitSelect
+                          value={selectedEdge.editAreaUnit}
+                          missing={needsUnit(selectedEdge.editArea, selectedEdge.editAreaUnit)}
+                          onChange={(u) => setSelectedEdge({ ...selectedEdge, editAreaUnit: u })}
+                        />
+                      </div>
                       <input
                         className="w-full border border-border-strong bg-canvas text-ink placeholder:text-ink-faint rounded px-2.5 py-1.5 text-sm focus:outline-none focus:border-brass"
                         placeholder="Note"
@@ -1160,9 +1192,15 @@ export default function Canvas({ workspace, onView }) {
                     </div>
                     <div className="flex items-center gap-2">
                       <button
-                        className="bg-verdigris text-canvas font-medium text-xs px-3 py-1.5 rounded hover:opacity-90"
+                        className="bg-verdigris text-canvas font-medium text-xs px-3 py-1.5 rounded hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed"
+                        disabled={needsUnit(selectedEdge.editArea, selectedEdge.editAreaUnit)}
+                        title={needsUnit(selectedEdge.editArea, selectedEdge.editAreaUnit) ? "Select a unit for the area first" : undefined}
                         onClick={() => {
-                          const data = { areaTransferred: selectedEdge.editArea, note: selectedEdge.editNote };
+                          const data = {
+                            areaTransferred: selectedEdge.editArea,
+                            areaTransferredUnit: selectedEdge.editArea.trim() ? selectedEdge.editAreaUnit : "",
+                            note: selectedEdge.editNote,
+                          };
                           if (selectedEdge.saved) {
                             updateSavedRelationship(selectedEdge._id, data);
                           } else {
@@ -1240,5 +1278,29 @@ export default function Canvas({ workspace, onView }) {
         />
       </div>
     </div>
+  );
+}
+
+// Mandatory unit picker for a link's "area transferred". No default unit -
+// the user has to pick one whenever an area is entered (see utils/units.js).
+function UnitSelect({ value, missing, onChange }) {
+  return (
+    <select
+      value={value || ""}
+      onChange={(e) => onChange(e.target.value)}
+      title={missing ? "Select a unit for this area" : "Area unit"}
+      className={`shrink-0 w-[100px] border bg-canvas rounded-md px-2 py-1.5 text-xs focus:outline-none focus:ring-1 ${
+        missing
+          ? "border-brick text-brick focus:ring-brick"
+          : "border-border-strong text-ink focus:border-verdigris focus:ring-verdigris"
+      }`}
+    >
+      <option value="" disabled={!!value}>Unit…</option>
+      {AREA_UNITS.map((u) => (
+        <option key={u} value={u}>
+          {u}
+        </option>
+      ))}
+    </select>
   );
 }

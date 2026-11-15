@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
+import { formatArea } from "../utils/units";
 
 const COLS = [
   { key: "deedNumber",  label: "Deed No."   },
@@ -11,8 +12,8 @@ const COLS = [
   { key: "mouja",       label: "Mouja"       },
   { key: "area",        label: "Area"        },
   { key: "date",        label: "Date"        },
-  { key: "parents",     label: "? Parents"   },
-  { key: "children",    label: "? Children"  },
+  { key: "parents",     label: "â†‘ Parents"   },
+  { key: "children",    label: "â†“ Children"  },
 ];
 
 function flatten(deed, relationships) {
@@ -27,7 +28,7 @@ function flatten(deed, relationships) {
     purchasers: (deed.purchasers || []).map((p) => p.name).filter(Boolean).join(", "),
     sellers:    (deed.sellers    || []).map((s) => s.name).filter(Boolean).join(", "),
     mouja:      [...new Set((deed.landParcels || []).map((lp) => lp.mouja).filter(Boolean))].join(", "),
-    area:       (deed.landParcels || []).map((lp) => lp.area).filter(Boolean).join(" + "),
+    area:       (deed.landParcels || []).map((lp) => formatArea(lp.area, lp.areaUnit)).filter(Boolean).join(" + "),
     date:       deed.deedInfo?.registrationDate || "",
     parents,
     children,
@@ -36,9 +37,9 @@ function flatten(deed, relationships) {
 }
 
 function Highlight({ text, query }) {
-  if (!query || !text) return <>{text || "—"}</>;
+  if (!query || !text) return <>{text || "â€”"}</>;
   const idx = text.toLowerCase().indexOf(query.toLowerCase());
-  if (idx === -1) return <>{text || "—"}</>;
+  if (idx === -1) return <>{text || "â€”"}</>;
   return (
     <>
       {text.slice(0, idx)}
@@ -133,7 +134,7 @@ export default function DeedTableView({ workspace, onSelectDeed }) {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => e.key === "Escape" && setQuery("")}
-            placeholder="Filter all columns… (Ctrl+F)"
+            placeholder="Filter all columnsâ€¦ (Ctrl+F)"
             className="pl-8 pr-8 py-1.5 text-sm bg-canvas border border-border-strong rounded-lg text-ink placeholder:text-ink-faint focus:outline-none focus:border-brass focus:ring-1 focus:ring-brass/40 w-64 transition-all"
           />
           {query && (
@@ -150,7 +151,7 @@ export default function DeedTableView({ workspace, onSelectDeed }) {
               <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
               <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z" />
             </svg>
-            Loading deeds…
+            Loading deedsâ€¦
           </div>
         ) : rows.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-full text-ink-faint gap-2">
@@ -201,41 +202,41 @@ export default function DeedTableView({ workspace, onSelectDeed }) {
                       {idx + 1}
                     </td>
                     <td className={`px-3 py-2.5 border-b border-border/40 font-mono font-semibold text-xs whitespace-nowrap ${isSelected ? "text-verdigris" : "text-ink"}`}>
-                      <Highlight text={row.deedNumber || "—"} query={q} />
+                      <Highlight text={row.deedNumber || "â€”"} query={q} />
                     </td>
                     <td className="px-3 py-2.5 border-b border-border/40 text-ink-muted text-xs font-mono whitespace-nowrap">
-                      <Highlight text={row.volume || "—"} query={q} />
+                      <Highlight text={row.volume || "â€”"} query={q} />
                     </td>
                     <td className="px-3 py-2.5 border-b border-border/40 text-ink-muted text-xs font-mono whitespace-nowrap">
-                      <Highlight text={row.page || "—"} query={q} />
+                      <Highlight text={row.page || "â€”"} query={q} />
                     </td>
                     <td className="px-3 py-2.5 border-b border-border/40 text-ink-muted text-xs whitespace-nowrap">
-                      <Highlight text={row.office || "—"} query={q} />
+                      <Highlight text={row.office || "â€”"} query={q} />
                     </td>
                     <td className="px-3 py-2.5 border-b border-border/40 text-ink text-xs max-w-[180px] truncate">
-                      <Highlight text={row.purchasers || "—"} query={q} />
+                      <Highlight text={row.purchasers || "â€”"} query={q} />
                     </td>
                     <td className="px-3 py-2.5 border-b border-border/40 text-ink-muted text-xs max-w-[180px] truncate">
-                      <Highlight text={row.sellers || "—"} query={q} />
+                      <Highlight text={row.sellers || "â€”"} query={q} />
                     </td>
                     <td className="px-3 py-2.5 border-b border-border/40 text-ink-muted text-xs whitespace-nowrap">
-                      <Highlight text={row.mouja || "—"} query={q} />
+                      <Highlight text={row.mouja || "â€”"} query={q} />
                     </td>
                     <td className="px-3 py-2.5 border-b border-border/40 text-verdigris text-xs font-medium whitespace-nowrap">
-                      <Highlight text={row.area || "—"} query={q} />
+                      <Highlight text={row.area || "â€”"} query={q} />
                     </td>
                     <td className="px-3 py-2.5 border-b border-border/40 text-ink-faint text-xs whitespace-nowrap">
-                      {row.date || "—"}
+                      {row.date || "â€”"}
                     </td>
                     <td className="px-3 py-2.5 border-b border-border/40 text-center text-xs">
                       {row.parents > 0 ? (
                         <span className="font-mono text-ink-faint text-[11px]" title={`${row.parents} source deed(s)`}>?{row.parents}</span>
-                      ) : <span className="text-ink-faint/20">—</span>}
+                      ) : <span className="text-ink-faint/20">â€”</span>}
                     </td>
                     <td className="px-3 py-2.5 border-b border-border/40 text-center text-xs">
                       {row.children > 0 ? (
                         <span className="font-mono text-brass text-[11px]" title={`${row.children} derived deed(s)`}>?{row.children}</span>
-                      ) : <span className="text-ink-faint/20">—</span>}
+                      ) : <span className="text-ink-faint/20">â€”</span>}
                     </td>
                   </tr>
                 );

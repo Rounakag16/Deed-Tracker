@@ -1,0 +1,1046 @@
+diff --git a/client/src/components/Canvas.jsx b/client/src/components/Canvas.jsx
+index 580450a..e902078 100644
+--- a/client/src/components/Canvas.jsx
++++ b/client/src/components/Canvas.jsx
+@@ -8,6 +8,7 @@ import { computeLayers, computePositions } from "../layout";
+ import { customConfirm } from "../utils/confirm";
+ import { deedLabel } from "../utils/deedLabel";
+ import { printDeed, printWorkspace } from "../utils/print";
++import { AREA_UNITS, deedAreaErrors, formatArea, needsUnit } from "../utils/units";
+ 
+ let tempIdCounter = 0;
+ const nextTempId = () => `draft_${++tempIdCounter}`;
+@@ -36,7 +37,7 @@ export default function Canvas({ workspace, onView }) {
+   const [savedDeeds, setSavedDeeds] = useState([]);
+   const [savedRelationships, setSavedRelationships] = useState([]);
+   const [draftDeeds, setDraftDeeds] = useState([]); // { _tempId, ...deedFields }
+-  const [pendingEdges, setPendingEdges] = useState([]); // { sourceKey, targetKey, areaTransferred, note }
++  const [pendingEdges, setPendingEdges] = useState([]); // { sourceKey, targetKey, areaTransferred, areaTransferredUnit, note }
+   const [edgeDraft, setEdgeDraft] = useState(null); // { sourceKey, targetKey } awaiting area/note confirm
+   const [isDragging, setIsDragging] = useState(false);
+   const [dragPos, setDragPos] = useState(null);
+@@ -134,6 +135,8 @@ export default function Canvas({ workspace, onView }) {
+         sourceKey: String(r.sourceDeedId),
+         targetKey: String(r.targetDeedId),
+         areaTransferred: r.areaTransferred,
++        areaTransferredUnit: r.areaTransferredUnit,
++        note: r.note,
+         _id: r._id,
+         saved: true,
+       })),
+@@ -336,7 +339,7 @@ export default function Canvas({ workspace, onView }) {
+           setError("These two deeds are already linked.");
+           setTimeout(() => setError(""), 3000);
+         } else {
+-          setEdgeDraft({ sourceKey, targetKey, areaTransferred: "", note: "" });
++          setEdgeDraft({ sourceKey, targetKey, areaTransferred: "", areaTransferredUnit: "", note: "" });
+         }
+       }
+     };
+@@ -597,7 +600,7 @@ export default function Canvas({ workspace, onView }) {
+     };
+     
+     setDraftDeeds((prev) => [...prev, childDeed]);
+-    setPendingEdges((prev) => [...prev, { sourceKey: parentKey, targetKey: tempId, areaTransferred: "", note: "" }]);
++    setPendingEdges((prev) => [...prev, { sourceKey: parentKey, targetKey: tempId, areaTransferred: "", areaTransferredUnit: "", note: "" }]);
+     
+     setSidebarDirty(false);
+     setSelectedKey(tempId);
+@@ -682,11 +685,22 @@ export default function Canvas({ workspace, onView }) {
+       popX: x,
+       popY: y,
+       editArea: edge.areaTransferred || "",
++      editAreaUnit: edge.areaTransferredUnit || "",
+       editNote: edge.note || "",
+     });
+   };
+ 
+   const handleSaveAll = async () => {
++    const unitErrors = [
++      ...draftDeeds.flatMap(deedAreaErrors),
++      ...pendingEdges
++        .filter((e) => needsUnit(e.areaTransferred, e.areaTransferredUnit))
++        .map((e) => `Link ${labelForKey(e.sourceKey)} → ${labelForKey(e.targetKey)}: select a unit for the area transferred`),
++    ];
++    if (unitErrors.length) {
++      setError(unitErrors.join(" · "));
++      return;
++    }
+     setSaving(true);
+     setError("");
+     try {
+@@ -703,6 +717,7 @@ export default function Canvas({ workspace, onView }) {
+           sourceDeedId: idMap[e.sourceKey] || e.sourceKey,
+           targetDeedId: idMap[e.targetKey] || e.targetKey,
+           areaTransferred: e.areaTransferred,
++          areaTransferredUnit: e.areaTransferredUnit || "",
+           note: e.note,
+         }));
+         await api.createRelationships(workspace._id, resolved);
+@@ -873,10 +888,15 @@ export default function Canvas({ workspace, onView }) {
+               <div className="flex gap-3 mb-4">
+                 <input
+                   className="flex-1 border border-border-strong bg-canvas hover:bg-surface/50 text-ink placeholder:text-ink-faint rounded-md px-3 py-2 focus:outline-none focus:border-verdigris focus:ring-1 focus:ring-verdigris focus:bg-canvas transition-all duration-300 shadow-sm"
+-                  placeholder="Area/share transferred (optional)"
++                  placeholder="Area transferred (optional)"
+                   value={edgeDraft.areaTransferred}
+                   onChange={(e) => setEdgeDraft({ ...edgeDraft, areaTransferred: e.target.value })}
+                 />
++                <UnitSelect
++                  value={edgeDraft.areaTransferredUnit}
++                  missing={needsUnit(edgeDraft.areaTransferred, edgeDraft.areaTransferredUnit)}
++                  onChange={(u) => setEdgeDraft({ ...edgeDraft, areaTransferredUnit: u })}
++                />
+                 <input
+                   className="flex-1 border border-border-strong bg-canvas hover:bg-surface/50 text-ink placeholder:text-ink-faint rounded-md px-3 py-2 focus:outline-none focus:border-verdigris focus:ring-1 focus:ring-verdigris focus:bg-canvas transition-all duration-300 shadow-sm"
+                   placeholder="Note (optional)"
+@@ -885,7 +905,12 @@ export default function Canvas({ workspace, onView }) {
+                 />
+               </div>
+               <div className="flex gap-2">
+-                <button onClick={confirmEdgeDraft} className="bg-verdigris hover:bg-verdigris/90 text-canvas font-medium px-4 py-2 rounded-md transition-all duration-300 active:scale-95 shadow-sm">
++                <button
++                  onClick={confirmEdgeDraft}
++                  disabled={needsUnit(edgeDraft.areaTransferred, edgeDraft.areaTransferredUnit)}
++                  title={needsUnit(edgeDraft.areaTransferred, edgeDraft.areaTransferredUnit) ? "Select a unit for the area first" : undefined}
++                  className="bg-verdigris hover:bg-verdigris/90 text-canvas font-medium px-4 py-2 rounded-md transition-all duration-300 active:scale-95 shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
++                >
+                   Add this link
+                 </button>
+                 <button onClick={() => setEdgeDraft(null)} className="px-4 py-2 text-ink-muted hover:text-ink border border-transparent hover:border-border rounded-md transition-all duration-300 active:scale-95">
+@@ -1039,7 +1064,7 @@ export default function Canvas({ workspace, onView }) {
+                           textAnchor="middle"
+                           style={{ pointerEvents: "none" }}
+                         >
+-                          {e.areaTransferred}
++                          {formatArea(e.areaTransferred, e.areaTransferredUnit)}
+                         </text>
+                       )}
+                     </g>
+@@ -1145,12 +1170,19 @@ export default function Canvas({ workspace, onView }) {
+                       <span className="text-ink font-medium">{labelForKey(selectedEdge.targetKey)}</span>
+                     </p>
+                     <div className="space-y-2 mb-3">
+-                      <input
+-                        className="w-full border border-border-strong bg-canvas text-ink placeholder:text-ink-faint rounded px-2.5 py-1.5 text-sm focus:outline-none focus:border-brass"
+-                        placeholder="Area/share transferred"
+-                        value={selectedEdge.editArea}
+-                        onChange={(ev) => setSelectedEdge({ ...selectedEdge, editArea: ev.target.value })}
+-                      />
++                      <div className="flex gap-2">
++                        <input
++                          className="flex-1 min-w-0 border border-border-strong bg-canvas text-ink placeholder:text-ink-faint rounded px-2.5 py-1.5 text-sm focus:outline-none focus:border-brass"
++                          placeholder="Area transferred"
++                          value={selectedEdge.editArea}
++                          onChange={(ev) => setSelectedEdge({ ...selectedEdge, editArea: ev.target.value })}
++                        />
++                        <UnitSelect
++                          value={selectedEdge.editAreaUnit}
++                          missing={needsUnit(selectedEdge.editArea, selectedEdge.editAreaUnit)}
++                          onChange={(u) => setSelectedEdge({ ...selectedEdge, editAreaUnit: u })}
++                        />
++                      </div>
+                       <input
+                         className="w-full border border-border-strong bg-canvas text-ink placeholder:text-ink-faint rounded px-2.5 py-1.5 text-sm focus:outline-none focus:border-brass"
+                         placeholder="Note"
+@@ -1160,9 +1192,15 @@ export default function Canvas({ workspace, onView }) {
+                     </div>
+                     <div className="flex items-center gap-2">
+                       <button
+-                        className="bg-verdigris text-canvas font-medium text-xs px-3 py-1.5 rounded hover:opacity-90"
++                        className="bg-verdigris text-canvas font-medium text-xs px-3 py-1.5 rounded hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed"
++                        disabled={needsUnit(selectedEdge.editArea, selectedEdge.editAreaUnit)}
++                        title={needsUnit(selectedEdge.editArea, selectedEdge.editAreaUnit) ? "Select a unit for the area first" : undefined}
+                         onClick={() => {
+-                          const data = { areaTransferred: selectedEdge.editArea, note: selectedEdge.editNote };
++                          const data = {
++                            areaTransferred: selectedEdge.editArea,
++                            areaTransferredUnit: selectedEdge.editArea.trim() ? selectedEdge.editAreaUnit : "",
++                            note: selectedEdge.editNote,
++                          };
+                           if (selectedEdge.saved) {
+                             updateSavedRelationship(selectedEdge._id, data);
+                           } else {
+@@ -1242,3 +1280,27 @@ export default function Canvas({ workspace, onView }) {
+     </div>
+   );
+ }
++
++// Mandatory unit picker for a link's "area transferred". No default unit -
++// the user has to pick one whenever an area is entered (see utils/units.js).
++function UnitSelect({ value, missing, onChange }) {
++  return (
++    <select
++      value={value || ""}
++      onChange={(e) => onChange(e.target.value)}
++      title={missing ? "Select a unit for this area" : "Area unit"}
++      className={`shrink-0 w-[100px] border bg-canvas rounded-md px-2 py-1.5 text-xs focus:outline-none focus:ring-1 ${
++        missing
++          ? "border-brick text-brick focus:ring-brick"
++          : "border-border-strong text-ink focus:border-verdigris focus:ring-verdigris"
++      }`}
++    >
++      <option value="" disabled={!!value}>Unit…</option>
++      {AREA_UNITS.map((u) => (
++        <option key={u} value={u}>
++          {u}
++        </option>
++      ))}
++    </select>
++  );
++}
+diff --git a/client/src/components/DeedCard.jsx b/client/src/components/DeedCard.jsx
+index db33784..f75e0f7 100644
+--- a/client/src/components/DeedCard.jsx
++++ b/client/src/components/DeedCard.jsx
+@@ -1,4 +1,5 @@
+ import { isValueMatch } from "../utils/highlightSearch";
++import { formatArea } from "../utils/units";
+ 
+ // DeedCard.jsx - Displays the complete details of a deed directly
+ // inside the card on the visual graph canvas, with precise in-place
+@@ -22,7 +23,7 @@ export default function DeedCard({
+   const sellers = deed.sellers || [];
+   const landParcels = deed.landParcels || [];
+ 
+-  const totalAreas = landParcels.map((lp) => lp.area).filter(Boolean);
++  const totalAreas = landParcels.map((lp) => formatArea(lp.area, lp.areaUnit)).filter(Boolean);
+   const hasConnections = parentCount > 0 || childCount > 0;
+ 
+   // Track distinct highlight colors
+@@ -314,6 +315,7 @@ export default function DeedCard({
+                   {lp.area && (
+                     <span className="font-mono text-[10px] text-verdigris bg-verdigris/10 px-1.5 py-0.2 rounded">
+                       {highlightVal(lp.area, "area")}
++                      {lp.areaUnit ? ` ${lp.areaUnit}` : ""}
+                     </span>
+                   )}
+                 </div>
+@@ -354,7 +356,7 @@ export default function DeedCard({
+                               {highlightVal(pl.lr, "plotNoLR") || "—"}
+                             </td>
+                             <td className="py-0.5 px-2 text-ink-muted">
+-                              {highlightVal(pl.area, "area") || "—"}
++                              {pl.area ? <>{highlightVal(pl.area, "area")}{pl.areaUnit ? ` ${pl.areaUnit}` : ""}</> : "—"}
+                             </td>
+                           </tr>
+                         ))}
+diff --git a/client/src/components/DeedForm.jsx b/client/src/components/DeedForm.jsx
+index c0563bf..208d528 100644
+--- a/client/src/components/DeedForm.jsx
++++ b/client/src/components/DeedForm.jsx
+@@ -1,8 +1,11 @@
++import { AREA_UNITS, needsUnit } from "../utils/units";
++
+ const blankPerson = () => ({ name: "", fatherName: "" });
+ const blankKhatiya = () => ({ number: "" });
+-const blankPlot = () => ({ rs: "", lr: "", area: "" });
++const blankPlot = () => ({ rs: "", lr: "", area: "", areaUnit: "" });
+ const blankParcel = () => ({
+   area: "",
++  areaUnit: "",
+   mouja: "",
+   sheetNo: "",
+   khatiyas: [blankKhatiya()],
+@@ -27,6 +30,43 @@ const removeCls =
+ const addLinkCls =
+   "inline-flex items-center text-xs font-medium text-verdigris hover:text-verdigris/80 transition-all duration-300 active:scale-95 mt-2 bg-verdigris/10 hover:bg-verdigris/20 px-3 py-1.5 rounded-md";
+ const sectionLabelCls = "text-sm font-semibold text-ink mb-3 pb-1 border-b border-border";
++const selectCls =
++  "border bg-canvas text-ink rounded-md px-2 py-2 text-xs focus:outline-none focus:ring-1 transition-all duration-300 shadow-sm";
++
++// Area value + mandatory unit picker. The unit has no default on purpose:
++// the user must actively choose one of AREA_UNITS. If a value is typed but
++// no unit picked, the picker turns brick-red and save is blocked (client-
++// side in Canvas/DeedSidebar, and again on the server).
++function AreaInput({ value, unit, onValueChange, onUnitChange, placeholder, className = "" }) {
++  const missing = needsUnit(value, unit);
++  return (
++    <div className={`flex gap-1 ${className}`}>
++      <input
++        className={`${inputCls} min-w-0`}
++        placeholder={placeholder}
++        value={value || ""}
++        onChange={(e) => onValueChange(e.target.value)}
++      />
++      <select
++        className={`${selectCls} shrink-0 w-[92px] ${
++          missing
++            ? "border-brick text-brick focus:border-brick focus:ring-brick"
++            : "border-border-strong focus:border-verdigris focus:ring-verdigris"
++        }`}
++        value={unit || ""}
++        onChange={(e) => onUnitChange(e.target.value)}
++        title={missing ? "Select a unit for this area" : "Area unit"}
++      >
++        <option value="" disabled={!!unit}>Unit…</option>
++        {AREA_UNITS.map((u) => (
++          <option key={u} value={u}>
++            {u}
++          </option>
++        ))}
++      </select>
++    </div>
++  );
++}
+ 
+ function PersonListEditor({ label, people, onChange }) {
+   const update = (i, field, value) => {
+@@ -104,16 +144,17 @@ function LandParcelEditor({ parcels, onChange }) {
+               </button>
+             )}
+             
+-            <div className="grid grid-cols-3 gap-3 mb-4">
+-              <div>
+-                <label className={labelCls}>Total Area</label>
+-                <input
+-                  className={inputCls}
+-                  placeholder="e.g. 10 Acres"
+-                  value={parcel.area}
+-                  onChange={(e) => updateParcel(i, "area", e.target.value)}
+-                />
+-              </div>
++            <div className="mb-3">
++              <label className={labelCls}>Total Area</label>
++              <AreaInput
++                value={parcel.area}
++                unit={parcel.areaUnit}
++                placeholder="e.g. 10"
++                onValueChange={(v) => updateParcel(i, "area", v)}
++                onUnitChange={(u) => updateParcel(i, "areaUnit", u)}
++              />
++            </div>
++            <div className="grid grid-cols-2 gap-3 mb-4">
+               <div>
+                 <label className={labelCls}>Mouja</label>
+                 <input
+@@ -180,9 +221,10 @@ function LandParcelEditor({ parcels, onChange }) {
+               <label className={labelCls}>Plots (RS / LR / Area)</label>
+               <div className="space-y-2">
+                 {parcel.plots.map((pl, pi) => (
+-                  <div key={pi} className="flex gap-2 items-center group/plot">
++                  <div key={pi} className="flex gap-2 items-start group/plot pb-2 border-b border-border/50 last:border-0 last:pb-0">
++                    <div className="flex-1 min-w-0 grid grid-cols-2 gap-2">
+                     <input
+-                      className={`flex-1 ${inputCls}`}
++                      className={`min-w-0 ${inputCls}`}
+                       placeholder="RS Plot"
+                       value={pl.rs}
+                       onChange={(e) =>
+@@ -195,7 +237,7 @@ function LandParcelEditor({ parcels, onChange }) {
+                       }
+                     />
+                     <input
+-                      className={`flex-1 ${inputCls}`}
++                      className={`min-w-0 ${inputCls}`}
+                       placeholder="LR Plot"
+                       value={pl.lr}
+                       onChange={(e) =>
+@@ -207,22 +249,28 @@ function LandParcelEditor({ parcels, onChange }) {
+                         )
+                       }
+                     />
+-                    <input
+-                      className={`flex-1 ${inputCls}`}
+-                      placeholder="Plot Area"
++                    <AreaInput
++                      className="col-span-2 min-w-0"
+                       value={pl.area}
+-                      onChange={(e) =>
++                      unit={pl.areaUnit}
++                      placeholder="Plot Area"
++                      onValueChange={(v) =>
+                         updatePlots(
+                           i,
+-                          parcel.plots.map((pp, idx) =>
+-                            idx === pi ? { ...pp, area: e.target.value } : pp
+-                          )
++                          parcel.plots.map((pp, idx) => (idx === pi ? { ...pp, area: v } : pp))
++                        )
++                      }
++                      onUnitChange={(u) =>
++                        updatePlots(
++                          i,
++                          parcel.plots.map((pp, idx) => (idx === pi ? { ...pp, areaUnit: u } : pp))
+                         )
+                       }
+                     />
++                    </div>
+                     <button
+                       type="button"
+-                      className={`${removeCls} opacity-0 group-hover/plot:opacity-100 focus:opacity-100`}
++                      className={`mt-1 ${removeCls} opacity-0 group-hover/plot:opacity-100 focus:opacity-100`}
+                       disabled={parcel.plots.length <= 1}
+                       onClick={() => updatePlots(i, parcel.plots.filter((_, idx) => idx !== pi))}
+                     >
+diff --git a/client/src/components/DeedSidebar.jsx b/client/src/components/DeedSidebar.jsx
+index 578b6f1..0924a56 100644
+--- a/client/src/components/DeedSidebar.jsx
++++ b/client/src/components/DeedSidebar.jsx
+@@ -1,5 +1,6 @@
+ import { useEffect, useState } from "react";
+ import DeedForm from "./DeedForm";
++import { deedAreaErrors } from "../utils/units";
+ 
+ // Full deed detail/edit panel, shown alongside the canvas when a card is
+ // selected. This owns the same local-edit-buffering pattern DeedCard.jsx
+@@ -14,6 +15,7 @@ export default function DeedSidebar({ deed, isDraft, onChange, onSave, onDelete,
+   const [localDeed, setLocalDeed] = useState(deed);
+   const [dirty, setDirty] = useState(false);
+   const [saving, setSaving] = useState(false);
++  const [saveError, setSaveError] = useState("");
+ 
+   useEffect(() => {
+     if (!dirty) setLocalDeed(deed);
+@@ -35,16 +37,27 @@ export default function DeedSidebar({ deed, isDraft, onChange, onSave, onDelete,
+   };
+ 
+   const handleSaveClick = async () => {
++    const unitErrors = deedAreaErrors(localDeed);
++    if (unitErrors.length) {
++      setSaveError(unitErrors.join(" · "));
++      return;
++    }
+     setSaving(true);
++    setSaveError("");
+     try {
+       await onSave(localDeed);
+       setDirty(false);
++    } catch (e) {
++      // Previously a failed PUT (e.g. a server-side validation 400) was an
++      // unhandled rejection with no feedback - surface it instead.
++      setSaveError(e.message || "Could not save changes");
+     } finally {
+       setSaving(false);
+     }
+   };
+ 
+   const handleDiscardClick = () => {
++    setSaveError("");
+     setLocalDeed(deed);
+     setDirty(false);
+   };
+@@ -76,6 +89,12 @@ export default function DeedSidebar({ deed, isDraft, onChange, onSave, onDelete,
+         <DeedForm deed={displayDeed} onChange={handleFormChange} />
+       </div>
+ 
++      {saveError && (
++        <div className="mx-4 mt-3 bg-brick/10 border border-brick/30 text-brick px-3 py-2 rounded-lg text-xs shrink-0">
++          {saveError}
++        </div>
++      )}
++
+       <div className="flex items-center gap-2 p-4 border-t border-border shrink-0">
+         {!isDraft && dirty && (
+           <>
+diff --git a/client/src/components/DeedTableView.jsx b/client/src/components/DeedTableView.jsx
+index db444b6..7e79592 100644
+--- a/client/src/components/DeedTableView.jsx
++++ b/client/src/components/DeedTableView.jsx
+@@ -1,5 +1,6 @@
+ import { useEffect, useMemo, useRef, useState } from "react";
+ import { api } from "../api";
++import { formatArea } from "../utils/units";
+ 
+ const COLS = [
+   { key: "deedNumber",  label: "Deed No."   },
+@@ -11,8 +12,8 @@ const COLS = [
+   { key: "mouja",       label: "Mouja"       },
+   { key: "area",        label: "Area"        },
+   { key: "date",        label: "Date"        },
+-  { key: "parents",     label: "? Parents"   },
+-  { key: "children",    label: "? Children"  },
++  { key: "parents",     label: "↑ Parents"   },
++  { key: "children",    label: "↓ Children"  },
+ ];
+ 
+ function flatten(deed, relationships) {
+@@ -27,7 +28,7 @@ function flatten(deed, relationships) {
+     purchasers: (deed.purchasers || []).map((p) => p.name).filter(Boolean).join(", "),
+     sellers:    (deed.sellers    || []).map((s) => s.name).filter(Boolean).join(", "),
+     mouja:      [...new Set((deed.landParcels || []).map((lp) => lp.mouja).filter(Boolean))].join(", "),
+-    area:       (deed.landParcels || []).map((lp) => lp.area).filter(Boolean).join(" + "),
++    area:       (deed.landParcels || []).map((lp) => formatArea(lp.area, lp.areaUnit)).filter(Boolean).join(" + "),
+     date:       deed.deedInfo?.registrationDate || "",
+     parents,
+     children,
+@@ -36,9 +37,9 @@ function flatten(deed, relationships) {
+ }
+ 
+ function Highlight({ text, query }) {
+-  if (!query || !text) return <>{text || "�"}</>;
++  if (!query || !text) return <>{text || "—"}</>;
+   const idx = text.toLowerCase().indexOf(query.toLowerCase());
+-  if (idx === -1) return <>{text || "�"}</>;
++  if (idx === -1) return <>{text || "—"}</>;
+   return (
+     <>
+       {text.slice(0, idx)}
+@@ -133,7 +134,7 @@ export default function DeedTableView({ workspace, onSelectDeed }) {
+             value={query}
+             onChange={(e) => setQuery(e.target.value)}
+             onKeyDown={(e) => e.key === "Escape" && setQuery("")}
+-            placeholder="Filter all columns� (Ctrl+F)"
++            placeholder="Filter all columns… (Ctrl+F)"
+             className="pl-8 pr-8 py-1.5 text-sm bg-canvas border border-border-strong rounded-lg text-ink placeholder:text-ink-faint focus:outline-none focus:border-brass focus:ring-1 focus:ring-brass/40 w-64 transition-all"
+           />
+           {query && (
+@@ -150,7 +151,7 @@ export default function DeedTableView({ workspace, onSelectDeed }) {
+               <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+               <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z" />
+             </svg>
+-            Loading deeds�
++            Loading deeds…
+           </div>
+         ) : rows.length === 0 ? (
+           <div className="flex flex-col items-center justify-center h-full text-ink-faint gap-2">
+@@ -201,41 +202,41 @@ export default function DeedTableView({ workspace, onSelectDeed }) {
+                       {idx + 1}
+                     </td>
+                     <td className={`px-3 py-2.5 border-b border-border/40 font-mono font-semibold text-xs whitespace-nowrap ${isSelected ? "text-verdigris" : "text-ink"}`}>
+-                      <Highlight text={row.deedNumber || "�"} query={q} />
++                      <Highlight text={row.deedNumber || "—"} query={q} />
+                     </td>
+                     <td className="px-3 py-2.5 border-b border-border/40 text-ink-muted text-xs font-mono whitespace-nowrap">
+-                      <Highlight text={row.volume || "�"} query={q} />
++                      <Highlight text={row.volume || "—"} query={q} />
+                     </td>
+                     <td className="px-3 py-2.5 border-b border-border/40 text-ink-muted text-xs font-mono whitespace-nowrap">
+-                      <Highlight text={row.page || "�"} query={q} />
++                      <Highlight text={row.page || "—"} query={q} />
+                     </td>
+                     <td className="px-3 py-2.5 border-b border-border/40 text-ink-muted text-xs whitespace-nowrap">
+-                      <Highlight text={row.office || "�"} query={q} />
++                      <Highlight text={row.office || "—"} query={q} />
+                     </td>
+                     <td className="px-3 py-2.5 border-b border-border/40 text-ink text-xs max-w-[180px] truncate">
+-                      <Highlight text={row.purchasers || "�"} query={q} />
++                      <Highlight text={row.purchasers || "—"} query={q} />
+                     </td>
+                     <td className="px-3 py-2.5 border-b border-border/40 text-ink-muted text-xs max-w-[180px] truncate">
+-                      <Highlight text={row.sellers || "�"} query={q} />
++                      <Highlight text={row.sellers || "—"} query={q} />
+                     </td>
+                     <td className="px-3 py-2.5 border-b border-border/40 text-ink-muted text-xs whitespace-nowrap">
+-                      <Highlight text={row.mouja || "�"} query={q} />
++                      <Highlight text={row.mouja || "—"} query={q} />
+                     </td>
+                     <td className="px-3 py-2.5 border-b border-border/40 text-verdigris text-xs font-medium whitespace-nowrap">
+-                      <Highlight text={row.area || "�"} query={q} />
++                      <Highlight text={row.area || "—"} query={q} />
+                     </td>
+                     <td className="px-3 py-2.5 border-b border-border/40 text-ink-faint text-xs whitespace-nowrap">
+-                      {row.date || "�"}
++                      {row.date || "—"}
+                     </td>
+                     <td className="px-3 py-2.5 border-b border-border/40 text-center text-xs">
+                       {row.parents > 0 ? (
+                         <span className="font-mono text-ink-faint text-[11px]" title={`${row.parents} source deed(s)`}>?{row.parents}</span>
+-                      ) : <span className="text-ink-faint/20">�</span>}
++                      ) : <span className="text-ink-faint/20">—</span>}
+                     </td>
+                     <td className="px-3 py-2.5 border-b border-border/40 text-center text-xs">
+                       {row.children > 0 ? (
+                         <span className="font-mono text-brass text-[11px]" title={`${row.children} derived deed(s)`}>?{row.children}</span>
+-                      ) : <span className="text-ink-faint/20">�</span>}
++                      ) : <span className="text-ink-faint/20">—</span>}
+                     </td>
+                   </tr>
+                 );
+diff --git a/client/src/components/LineageGraph.jsx b/client/src/components/LineageGraph.jsx
+index 8ab3a2f..6c5d7ee 100644
+--- a/client/src/components/LineageGraph.jsx
++++ b/client/src/components/LineageGraph.jsx
+@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
+ import { api } from "../api";
+ import { computeLayers, computePositions } from "../layout";
+ import { deedLabel } from "../utils/deedLabel";
++import { formatArea } from "../utils/units";
+ 
+ const NODE_W = 190;
+ const NODE_H = 60;
+@@ -209,7 +210,7 @@ export default function LineageGraph({ workspace, onBack, initialSelectedId }) {
+                 />
+                 {e.areaTransferred && (
+                   <text x={(x1 + x2) / 2} y={midY - 4} fontSize="10" fill={C_INK_MUTED} textAnchor="middle">
+-                    {e.areaTransferred}
++                    {formatArea(e.areaTransferred, e.areaTransferredUnit)}
+                   </text>
+                 )}
+               </g>
+@@ -311,7 +312,7 @@ export default function LineageGraph({ workspace, onBack, initialSelectedId }) {
+               </div>
+               <div>
+                 <dt className="text-xs text-ink-faint">Total Area</dt>
+-                <dd>{selectedDeed.landParcels?.map((lp) => lp.area).filter(Boolean).join(", ") || "—"}</dd>
++                <dd>{selectedDeed.landParcels?.map((lp) => formatArea(lp.area, lp.areaUnit)).filter(Boolean).join(", ") || "—"}</dd>
+               </div>
+             </dl>
+ 
+@@ -333,7 +334,7 @@ export default function LineageGraph({ workspace, onBack, initialSelectedId }) {
+                         >
+                           {src ? deedLabel(src) : "(deleted deed)"}
+                         </button>
+-                        {r.areaTransferred ? ` — ${r.areaTransferred}` : ""}
++                        {r.areaTransferred ? ` — ${formatArea(r.areaTransferred, r.areaTransferredUnit)}` : ""}
+                       </li>
+                     );
+                   })}
+@@ -359,7 +360,7 @@ export default function LineageGraph({ workspace, onBack, initialSelectedId }) {
+                         >
+                           {tgt ? deedLabel(tgt) : "(deleted deed)"}
+                         </button>
+-                        {r.areaTransferred ? ` — ${r.areaTransferred}` : ""}
++                        {r.areaTransferred ? ` — ${formatArea(r.areaTransferred, r.areaTransferredUnit)}` : ""}
+                       </li>
+                     );
+                   })}
+diff --git a/client/src/components/PrintPosterModal.jsx b/client/src/components/PrintPosterModal.jsx
+index b103de0..447c12e 100644
+--- a/client/src/components/PrintPosterModal.jsx
++++ b/client/src/components/PrintPosterModal.jsx
+@@ -27,6 +27,7 @@ export default function PrintPosterModal({
+         sourceKey: String(r.sourceDeedId),
+         targetKey: String(r.targetDeedId),
+         areaTransferred: r.areaTransferred,
++        areaTransferredUnit: r.areaTransferredUnit,
+         _id: r._id,
+       })),
+     [relationships]
+diff --git a/client/src/components/SearchWorkspace.jsx b/client/src/components/SearchWorkspace.jsx
+index 6c3fc29..cec1b7b 100644
+--- a/client/src/components/SearchWorkspace.jsx
++++ b/client/src/components/SearchWorkspace.jsx
+@@ -5,6 +5,7 @@ import DeedSidebar from "./DeedSidebar";
+ import PrintPosterModal from "./PrintPosterModal";
+ import { computeLayers, computePositions } from "../layout";
+ import { deedLabel } from "../utils/deedLabel";
++import { formatArea } from "../utils/units";
+ import { printDeed, printWorkspace } from "../utils/print";
+ import {
+   HIGHLIGHT_COLORS,
+@@ -112,6 +113,7 @@ export default function SearchWorkspace({ workspace }) {
+         sourceKey: String(r.sourceDeedId),
+         targetKey: String(r.targetDeedId),
+         areaTransferred: r.areaTransferred,
++        areaTransferredUnit: r.areaTransferredUnit,
+         _id: r._id,
+       })),
+     [relationships]
+@@ -626,7 +628,7 @@ export default function SearchWorkspace({ workspace }) {
+                           textAnchor="middle"
+                           style={{ pointerEvents: "none" }}
+                         >
+-                          {e.areaTransferred}
++                          {formatArea(e.areaTransferred, e.areaTransferredUnit)}
+                         </text>
+                       )}
+                     </g>
+diff --git a/client/src/utils/posterPrint.js b/client/src/utils/posterPrint.js
+index b7e92e9..e32c905 100644
+--- a/client/src/utils/posterPrint.js
++++ b/client/src/utils/posterPrint.js
+@@ -6,6 +6,7 @@
+ 
+ import { computeLayers, computePositions } from "../layout";
+ import { isValueMatch } from "./highlightSearch";
++import { formatArea } from "./units";
+ 
+ const MM_TO_PX = 3.7795275591; // 1 mm in CSS pixels at 96 DPI
+ 
+@@ -150,6 +151,8 @@ export function computePosterGrid(bounds, options = {}) {
+   };
+ }
+ 
++const unitSuffixHtml = (unit) => (unit ? ` ${escapeHtml(unit)}` : "");
++
+ // Generates the print-optimized HTML for a single deed card
+ function renderPrintCardHtml(deed, pos, scale = 1, highlightHits = null, hasAnyActiveHighlights = false) {
+   const deedInfo = deed.deedInfo || {};
+@@ -162,7 +165,7 @@ function renderPrintCardHtml(deed, pos, scale = 1, highlightHits = null, hasAnyA
+   const purchasers = deed.purchasers || [];
+   const sellers = deed.sellers || [];
+   const landParcels = deed.landParcels || [];
+-  const totalAreas = landParcels.map((lp) => lp.area).filter(Boolean);
++  const totalAreas = landParcels.map((lp) => formatArea(lp.area, lp.areaUnit)).filter(Boolean);
+ 
+   const distinctColors = highlightHits ? [...new Set(highlightHits.map((h) => h.color))] : [];
+   const hasHits = distinctColors.length > 0;
+@@ -200,7 +203,7 @@ function renderPrintCardHtml(deed, pos, scale = 1, highlightHits = null, hasAnyA
+       (lp) => {
+         const highlightedMouja = highlightValHtml(lp.mouja, "mouja", highlightHits);
+         const highlightedSheet = highlightValHtml(lp.sheetNo, "sheetNo", highlightHits);
+-        const highlightedArea = highlightValHtml(lp.area, "area", highlightHits);
++        const highlightedArea = highlightValHtml(lp.area, "area", highlightHits) + unitSuffixHtml(lp.areaUnit);
+         const khatiyasHtml = (lp.khatiyas || [])
+           .map((k) => highlightValHtml(k.number, "khatiyaNo", highlightHits))
+           .filter(Boolean)
+@@ -212,7 +215,7 @@ function renderPrintCardHtml(deed, pos, scale = 1, highlightHits = null, hasAnyA
+           <tr>
+             <td style="padding: 1px 4px; border: 1px solid #cbd5e1; font-weight: 600;">${highlightValHtml(pl.rs, "plotNoRS", highlightHits) || "—"}</td>
+             <td style="padding: 1px 4px; border: 1px solid #cbd5e1;">${highlightValHtml(pl.lr, "plotNoLR", highlightHits) || "—"}</td>
+-            <td style="padding: 1px 4px; border: 1px solid #cbd5e1;">${highlightValHtml(pl.area, "area", highlightHits) || "—"}</td>
++            <td style="padding: 1px 4px; border: 1px solid #cbd5e1;">${pl.area ? highlightValHtml(pl.area, "area", highlightHits) + unitSuffixHtml(pl.areaUnit) : "—"}</td>
+           </tr>`
+           )
+           .join("");
+@@ -324,6 +327,7 @@ export function printTiledPoster(deeds, relationships, workspaceName, options =
+     sourceKey: String(r.sourceDeedId),
+     targetKey: String(r.targetDeedId),
+     areaTransferred: r.areaTransferred,
++    areaTransferredUnit: r.areaTransferredUnit,
+     _id: r._id,
+   }));
+ 
+@@ -387,7 +391,7 @@ export function printTiledPoster(deeds, relationships, workspaceName, options =
+       return `
+         <g>
+           <path d="M ${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}" fill="none" stroke="#0f172a" stroke-width="2" marker-end="url(#arrow)" />
+-          ${e.areaTransferred ? `<rect x="${(x1 + x2) / 2 - 25}" y="${midY - 14}" width="50" height="15" rx="3" fill="#fff" stroke="#94a3b8" stroke-width="1"/><text x="${(x1 + x2) / 2}" y="${midY - 3}" font-size="9" font-family="-apple-system, sans-serif" font-weight="bold" fill="#0f172a" text-anchor="middle">${escapeHtml(e.areaTransferred)}</text>` : ""}
++          ${e.areaTransferred ? `<rect x="${(x1 + x2) / 2 - 25}" y="${midY - 14}" width="50" height="15" rx="3" fill="#fff" stroke="#94a3b8" stroke-width="1"/><text x="${(x1 + x2) / 2}" y="${midY - 3}" font-size="9" font-family="-apple-system, sans-serif" font-weight="bold" fill="#0f172a" text-anchor="middle">${escapeHtml(formatArea(e.areaTransferred, e.areaTransferredUnit))}</text>` : ""}
+         </g>
+       `;
+     })
+diff --git a/client/src/utils/print.js b/client/src/utils/print.js
+index e491771..5631084 100644
+--- a/client/src/utils/print.js
++++ b/client/src/utils/print.js
+@@ -1,3 +1,5 @@
++import { formatArea } from "./units";
++
+ // Print utilities for DeedTracker.
+ // Each function opens a new browser window with a clean, light-themed,
+ // print-optimized rendering of the requested data, then triggers the
+@@ -79,7 +81,7 @@ export function renderDeedRecordHtml(deed, parents = [], children = []) {
+         Parcel #${idx + 1}
+       </div>
+       <div class="grid-4" style="grid-template-columns: repeat(3, 1fr); margin-bottom: 8px;">
+-        <div><div class="label">Total Area</div><div class="value">${escapeHtml(lp.area) || "—"}</div></div>
++        <div><div class="label">Total Area</div><div class="value">${escapeHtml(formatArea(lp.area, lp.areaUnit)) || "—"}</div></div>
+         <div><div class="label">Mouja</div><div class="value">${escapeHtml(lp.mouja) || "—"}</div></div>
+         <div><div class="label">Sheet No.</div><div class="value">${escapeHtml(lp.sheetNo) || "—"}</div></div>
+       </div>
+@@ -98,7 +100,7 @@ export function renderDeedRecordHtml(deed, parents = [], children = []) {
+           ? (lp.plots || [])
+             .map(
+               (p) =>
+-                `<tr><td>${escapeHtml(p.rs) || "—"}</td><td>${escapeHtml(p.lr) || "—"}</td><td>${escapeHtml(p.area) || "—"}</td></tr>`
++                `<tr><td>${escapeHtml(p.rs) || "—"}</td><td>${escapeHtml(p.lr) || "—"}</td><td>${escapeHtml(formatArea(p.area, p.areaUnit)) || "—"}</td></tr>`
+             )
+             .join("")
+           : `<tr><td colspan="3" style="color: #94a3b8; text-align: center;">No plot records</td></tr>`
+@@ -122,7 +124,7 @@ export function renderDeedRecordHtml(deed, parents = [], children = []) {
+             `<tr>
+                     <td><strong>${escapeHtml(p.deedNumber || p.deedInfo?.deedNumber || "—")}</strong></td>
+                     <td>${escapeHtml(p.title) || "—"}</td>
+-                    <td>${escapeHtml(p.areaTransferred) || "—"}</td>
++                    <td>${escapeHtml(formatArea(p.areaTransferred, p.areaTransferredUnit)) || "—"}</td>
+                     <td>${escapeHtml(p.note) || "—"}</td>
+                   </tr>`
+         )
+@@ -143,7 +145,7 @@ export function renderDeedRecordHtml(deed, parents = [], children = []) {
+             `<tr>
+                     <td><strong>${escapeHtml(c.deedNumber || c.deedInfo?.deedNumber || "—")}</strong></td>
+                     <td>${escapeHtml(c.title) || "—"}</td>
+-                    <td>${escapeHtml(c.areaTransferred) || "—"}</td>
++                    <td>${escapeHtml(formatArea(c.areaTransferred, c.areaTransferredUnit)) || "—"}</td>
+                     <td>${escapeHtml(c.note) || "—"}</td>
+                   </tr>`
+         )
+@@ -273,7 +275,7 @@ export function printWorkspace(deeds, relationships, workspaceName) {
+       <td>${(deed.purchasers || []).map((p) => escapeHtml(p.name)).filter(Boolean).join(", ") || "—"}</td>
+       <td>${(deed.sellers || []).map((s) => escapeHtml(s.name)).filter(Boolean).join(", ") || "—"}</td>
+       <td>${(deed.landParcels || []).map((lp) => escapeHtml(lp.mouja)).filter(Boolean).join(", ") || "—"}</td>
+-      <td>${(deed.landParcels || []).map((lp) => escapeHtml(lp.area)).filter(Boolean).join(", ") || "—"}</td>
++      <td>${(deed.landParcels || []).map((lp) => escapeHtml(formatArea(lp.area, lp.areaUnit))).filter(Boolean).join(", ") || "—"}</td>
+     </tr>`
+     )
+     .join("");
+@@ -285,7 +287,7 @@ export function printWorkspace(deeds, relationships, workspaceName) {
+       return `<tr>
+         <td>${escapeHtml(src?.deedInfo?.deedNumber) || "?"}</td>
+         <td>${escapeHtml(tgt?.deedInfo?.deedNumber) || "?"}</td>
+-        <td>${escapeHtml(r.areaTransferred) || "—"}</td>
++        <td>${escapeHtml(formatArea(r.areaTransferred, r.areaTransferredUnit)) || "—"}</td>
+         <td>${escapeHtml(r.note) || "—"}</td>
+       </tr>`;
+     })
+diff --git a/client/src/utils/units.js b/client/src/utils/units.js
+new file mode 100644
+index 0000000..fa27f34
+--- /dev/null
++++ b/client/src/utils/units.js
+@@ -0,0 +1,33 @@
++// Allowed land-area units. Every area value (parcel total area, plot area,
++// area transferred on a link) must carry one of these. Keep in sync with
++// server/src/utils/units.js - the server enforces the same rule.
++export const AREA_UNITS = ["ACRE", "KATHA", "CHATTAK", "SQ FEET", "DECIMAL"];
++
++const hasText = (v) => v != null && String(v).trim().length > 0;
++
++// "2.5" + "ACRE" -> "2.5 ACRE". Older data saved before units existed has
++// no unit, so it's shown as-is rather than hidden.
++export function formatArea(value, unit) {
++  if (!hasText(value)) return "";
++  const v = String(value).trim();
++  return unit ? `${v} ${unit}` : v;
++}
++
++// True when an area value has been typed but no unit picked yet.
++export function needsUnit(value, unit) {
++  return hasText(value) && !unit;
++}
++
++// Client-side mirror of the server's deedAreaErrors(), so a missing unit is
++// caught before the request goes out, with a message that says where.
++export function deedAreaErrors(deed) {
++  const errors = [];
++  const num = deed?.deedInfo?.deedNumber ? `Deed ${deed.deedInfo.deedNumber}` : "Unsaved deed";
++  (deed?.landParcels || []).forEach((lp, i) => {
++    if (needsUnit(lp.area, lp.areaUnit)) errors.push(`${num}: select a unit for parcel ${i + 1}'s total area`);
++    (lp.plots || []).forEach((pl, j) => {
++      if (needsUnit(pl.area, pl.areaUnit)) errors.push(`${num}: select a unit for parcel ${i + 1}, plot ${j + 1}'s area`);
++    });
++  });
++  return errors;
++}
+diff --git a/server/src/models/Deed.js b/server/src/models/Deed.js
+index bafd5ea..da71132 100644
+--- a/server/src/models/Deed.js
++++ b/server/src/models/Deed.js
+@@ -1,4 +1,10 @@
+ const mongoose = require("mongoose");
++const { AREA_UNITS } = require("../utils/units");
++
++// Blank is allowed only when the matching area value is blank too - that
++// pairing rule is enforced in the deeds route (deedAreaErrors), since
++// Mongoose update validators don't reliably see sibling fields.
++const areaUnitField = { type: String, enum: ["", ...AREA_UNITS], default: "" };
+ 
+ // Same field names/shape as the original app's createNewDeedNode(),
+ // just without the tree's "children" field — relationships now live
+@@ -24,6 +30,7 @@ const plotSchema = new mongoose.Schema(
+     rs: { type: String, default: "" },
+     lr: { type: String, default: "" },
+     area: { type: String, default: "" },
++    areaUnit: areaUnitField,
+   },
+   { _id: false }
+ );
+@@ -31,10 +38,11 @@ const plotSchema = new mongoose.Schema(
+ const landParcelSchema = new mongoose.Schema(
+   {
+     area: { type: String, default: "" },
++    areaUnit: areaUnitField,
+     mouja: { type: String, default: "" },
+     sheetNo: { type: String, default: "" },
+     khatiyas: { type: [khatiyaSchema], default: () => [{ number: "" }] },
+-    plots: { type: [plotSchema], default: () => [{ rs: "", lr: "", area: "" }] },
++    plots: { type: [plotSchema], default: () => [{ rs: "", lr: "", area: "", areaUnit: "" }] },
+   },
+   { _id: false }
+ );
+diff --git a/server/src/models/Relationship.js b/server/src/models/Relationship.js
+index 14178f0..40bc74c 100644
+--- a/server/src/models/Relationship.js
++++ b/server/src/models/Relationship.js
+@@ -1,4 +1,5 @@
+ const mongoose = require("mongoose");
++const { AREA_UNITS } = require("../utils/units");
+ 
+ // Directed edge: targetDeed "derives from" sourceDeed.
+ // A deed can appear as sourceDeedId on many edges (diverges into several
+@@ -26,6 +27,7 @@ const relationshipSchema = new mongoose.Schema(
+       index: true,
+     },
+     areaTransferred: { type: String, default: "" },
++    areaTransferredUnit: { type: String, enum: ["", ...AREA_UNITS], default: "" },
+     note: { type: String, default: "" },
+   },
+   { timestamps: true }
+diff --git a/server/src/routes/deeds.js b/server/src/routes/deeds.js
+index 8692b56..f809f31 100644
+--- a/server/src/routes/deeds.js
++++ b/server/src/routes/deeds.js
+@@ -2,6 +2,7 @@ const express = require("express");
+ const Deed = require("../models/Deed");
+ const Relationship = require("../models/Relationship");
+ const asyncHandler = require("../utils/asyncHandler");
++const { deedAreaErrors } = require("../utils/units");
+ 
+ const router = express.Router({ mergeParams: true });
+ 
+@@ -32,6 +33,8 @@ router.post(
+   asyncHandler(async (req, res) => {
+     const { workspaceId } = req.params;
+     const incoming = Array.isArray(req.body.deeds) ? req.body.deeds : [req.body];
++    const unitErrors = incoming.flatMap(deedAreaErrors);
++    if (unitErrors.length) return res.status(400).json({ error: unitErrors.join("; ") });
+     const docs = incoming.map((d) => ({ ...d, workspaceId }));
+     const created = await Deed.insertMany(docs, { ordered: true });
+     res.status(201).json(created);
+@@ -49,6 +52,8 @@ router.put(
+   asyncHandler(async (req, res) => {
+     const { workspaceId, deedId } = req.params;
+     const { _id, __v, createdAt, updatedAt, workspaceId: _workspaceId, ...fields } = req.body;
++    const unitErrors = deedAreaErrors(fields);
++    if (unitErrors.length) return res.status(400).json({ error: unitErrors.join("; ") });
+     const deed = await Deed.findOneAndUpdate(
+       { _id: deedId, workspaceId },
+       { $set: fields },
+diff --git a/server/src/routes/export.js b/server/src/routes/export.js
+index 5315bc6..b77db4c 100644
+--- a/server/src/routes/export.js
++++ b/server/src/routes/export.js
+@@ -7,6 +7,12 @@ const asyncHandler = require("../utils/asyncHandler");
+ 
+ const router = express.Router({ mergeParams: true });
+ 
++const formatArea = (value, unit) => {
++  const v = (value ?? "").toString().trim();
++  if (!v) return "";
++  return unit ? `${v} ${unit}` : v;
++};
++
+ function deedLabel(deed) {
+   const num = deed.deedInfo?.deedNumber || "(no deed no.)";
+   const buyer = deed.purchasers?.[0]?.name || "";
+@@ -114,7 +120,7 @@ router.get(
+         .flatMap((lp) => (lp.plots || []).map((p) => p.lr))
+         .filter(Boolean)
+         .join(", "),
+-      area: (deed.landParcels || []).map((lp) => lp.area).filter(Boolean).join(", "),
++      area: (deed.landParcels || []).map((lp) => formatArea(lp.area, lp.areaUnit)).filter(Boolean).join(", "),
+       rootAncestors: roots.length ? roots.join(" | ") : "(this is a root deed)",
+     });
+   }
+@@ -135,7 +141,7 @@ router.get(
+     relSheet.addRow({
+       source: source ? deedLabel(source) : "(deleted deed)",
+       target: target ? deedLabel(target) : "(deleted deed)",
+-      area: rel.areaTransferred || "",
++      area: formatArea(rel.areaTransferred, rel.areaTransferredUnit),
+       note: rel.note || "",
+     });
+   }
+diff --git a/server/src/routes/relationships.js b/server/src/routes/relationships.js
+index 42096a2..c62c169 100644
+--- a/server/src/routes/relationships.js
++++ b/server/src/routes/relationships.js
+@@ -1,6 +1,7 @@
+ const express = require("express");
+ const Relationship = require("../models/Relationship");
+ const asyncHandler = require("../utils/asyncHandler");
++const { areaUnitError } = require("../utils/units");
+ 
+ const router = express.Router({ mergeParams: true });
+ 
+@@ -34,7 +35,7 @@ function hasPath(adjacency, start, target) {
+ }
+ 
+ // POST /api/workspaces/:workspaceId/relationships
+-// Body: { relationships: [ { sourceDeedId, targetDeedId, areaTransferred, note }, ... ] }
++// Body: { relationships: [ { sourceDeedId, targetDeedId, areaTransferred, areaTransferredUnit, note }, ... ] }
+ // Supports creating several edges at once - "connect mode" batches its picks
+ // and sends them all when you hit Save.
+ //
+@@ -59,6 +60,11 @@ router.post(
+       return res.status(400).json({ error: "A deed cannot derive from itself" });
+     }
+ 
++    for (const r of incoming) {
++      const unitErr = areaUnitError(r.areaTransferred, r.areaTransferredUnit, "Area transferred");
++      if (unitErr) return res.status(400).json({ error: unitErr });
++    }
++
+     const existing = await Relationship.find({ workspaceId }, "sourceDeedId targetDeedId");
+     const adjacency = new Map();
+     const addEdge = (s, t) => {
+@@ -95,15 +101,20 @@ router.post(
+ );
+ 
+ // PUT /api/workspaces/:workspaceId/relationships/:relationshipId
+-// Only areaTransferred and note are editable — source/target/workspace are
++// Only areaTransferred(+Unit) and note are editable — source/target/workspace are
+ // structural and shouldn't change after creation.
+ router.put(
+   "/:relationshipId",
+   asyncHandler(async (req, res) => {
+     const { workspaceId, relationshipId } = req.params;
+-    const { areaTransferred, note } = req.body;
++    const { areaTransferred, areaTransferredUnit, note } = req.body;
++    if (areaTransferred !== undefined || areaTransferredUnit !== undefined) {
++      const unitErr = areaUnitError(areaTransferred, areaTransferredUnit, "Area transferred");
++      if (unitErr) return res.status(400).json({ error: unitErr });
++    }
+     const updates = {};
+     if (areaTransferred !== undefined) updates.areaTransferred = areaTransferred;
++    if (areaTransferredUnit !== undefined) updates.areaTransferredUnit = areaTransferredUnit;
+     if (note !== undefined) updates.note = note;
+     const rel = await Relationship.findOneAndUpdate(
+       { _id: relationshipId, workspaceId },
+diff --git a/server/src/routes/search.js b/server/src/routes/search.js
+index 329b727..d134c74 100644
+--- a/server/src/routes/search.js
++++ b/server/src/routes/search.js
+@@ -111,6 +111,7 @@ router.get(
+             deedNumber: src?.deedInfo?.deedNumber || "(no deed no.)",
+             title: src?.title || "",
+             areaTransferred: e.areaTransferred,
++            areaTransferredUnit: e.areaTransferredUnit,
+             note: e.note,
+           };
+         });
+@@ -127,6 +128,7 @@ router.get(
+             deedNumber: tgt?.deedInfo?.deedNumber || "(no deed no.)",
+             title: tgt?.title || "",
+             areaTransferred: e.areaTransferred,
++            areaTransferredUnit: e.areaTransferredUnit,
+             note: e.note,
+           };
+         });
+diff --git a/server/src/utils/units.js b/server/src/utils/units.js
+new file mode 100644
+index 0000000..4ded3ef
+--- /dev/null
++++ b/server/src/utils/units.js
+@@ -0,0 +1,39 @@
++// Allowed land-area units. Every area value in the app (parcel total area,
++// plot area, area transferred on a relationship) must carry exactly one of
++// these. Keep in sync with client/src/utils/units.js.
++const AREA_UNITS = ["ACRE", "KATHA", "CHATTAK", "SQ FEET", "DECIMAL"];
++
++const hasText = (v) => typeof v === "string" ? v.trim().length > 0 : v != null && String(v).trim().length > 0;
++
++// An area unit is valid if it's one of AREA_UNITS, or blank when there is
++// no area value at all. A non-blank area value with no/unknown unit is an
++// error - "select from only these units" is enforced, not suggested.
++function areaUnitError(value, unit, label) {
++  if (unit && !AREA_UNITS.includes(unit)) {
++    return `${label}: unit must be one of ${AREA_UNITS.join(", ")}`;
++  }
++  if (hasText(value) && !unit) {
++    return `${label}: select a unit (${AREA_UNITS.join(", ")})`;
++  }
++  return null;
++}
++
++// Returns a list of human-readable errors for every area in a deed payload.
++// Only checks landParcels if they're present in the payload, so a
++// position-only PUT doesn't trip over older, unit-less data.
++function deedAreaErrors(deed) {
++  const errors = [];
++  if (!deed || !Array.isArray(deed.landParcels)) return errors;
++  const num = deed.deedInfo?.deedNumber ? `Deed ${deed.deedInfo.deedNumber}` : "Deed";
++  deed.landParcels.forEach((lp, i) => {
++    const e = areaUnitError(lp?.area, lp?.areaUnit, `${num}, parcel ${i + 1} total area`);
++    if (e) errors.push(e);
++    (lp?.plots || []).forEach((pl, j) => {
++      const pe = areaUnitError(pl?.area, pl?.areaUnit, `${num}, parcel ${i + 1} plot ${j + 1} area`);
++      if (pe) errors.push(pe);
++    });
++  });
++  return errors;
++}
++
++module.exports = { AREA_UNITS, areaUnitError, deedAreaErrors };

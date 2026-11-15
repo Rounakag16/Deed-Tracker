@@ -4,7 +4,7 @@ import { customConfirm } from "../utils/confirm";
 
 const PAGE_SIZE = 20;
 
-export default function WorkspaceList({ onOpen }) {
+export default function WorkspaceList({ onOpen, accountMenu = null }) {
   const [workspaces, setWorkspaces] = useState([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -70,7 +70,10 @@ export default function WorkspaceList({ onOpen }) {
 
   return (
     <div className="max-w-2xl mx-auto py-12 px-4">
-      <h1 className="text-2xl font-semibold font-serif mb-6">DeedTracker — Workspaces</h1>
+      <div className="flex items-center justify-between gap-4 mb-6">
+        <h1 className="text-2xl font-semibold font-serif">DeedTracker — Workspaces</h1>
+        {accountMenu}
+      </div>
 
       <form onSubmit={handleCreate} className="flex gap-2 mb-8">
         <input
