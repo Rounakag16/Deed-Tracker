@@ -94,13 +94,14 @@ router.get(
     { header: "Sellers", key: "sellers", width: 30 },
     { header: "Mouza(s)", key: "mouja", width: 20 },
     { header: "Sheet No.(s)", key: "sheetNo", width: 16 },
+    { header: "Schedule(s)", key: "schedule", width: 20 },
     { header: "Khatian RS", key: "khatiyaRs", width: 16 },
     { header: "Khatian LR", key: "khatiyaLr", width: 16 },
     // Only while some deeds still have a number from before the RS/LR split.
     ...(hasOldKhatiya ? [{ header: "Khatian (RS/LR not set)", key: "khatiyaOld", width: 22 }] : []),
     { header: "Plot RS", key: "plotRs", width: 16 },
     { header: "Plot LR", key: "plotLr", width: 16 },
-    { header: "Total Plot Area", key: "plotArea", width: 18 },
+    { header: "Total Area", key: "plotArea", width: 18 },
     { header: "Total Purchase Area", key: "area", width: 34 },
     { header: "Root Ancestor Deed(s)", key: "rootAncestors", width: 30 },
   ];
@@ -122,6 +123,7 @@ router.get(
       sellers: (deed.sellers || []).filter((s) => s.name).map(personText).join(", "),
       mouja: (deed.landParcels || []).map((lp) => lp.mouja).filter(Boolean).join(", "),
       sheetNo: (deed.landParcels || []).map((lp) => lp.sheetNo).filter(Boolean).join(", "),
+      schedule: (deed.landParcels || []).map((lp) => lp.schedule).filter(Boolean).join(", "),
       khatiyaRs: khatiyaText(deed, "rs"),
       khatiyaLr: khatiyaText(deed, "lr"),
       khatiyaOld: khatiyaText(deed, "number"),

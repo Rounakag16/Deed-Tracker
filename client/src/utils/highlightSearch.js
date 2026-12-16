@@ -27,6 +27,7 @@ export const SEARCHABLE_FIELDS = [
   { value: "volumeNo",        label: "Volume No." },
   { value: "pageNo",          label: "Page No." },
   { value: "sheetNo",         label: "Sheet No." },
+  { value: "schedule",        label: "Schedule" },
   { value: "title",           label: "Title / Reference" },
   { value: "all",             label: "All Fields" },
 ];
@@ -146,6 +147,9 @@ export function matchesDeed(deed, field, value, exact = false) {
     case "sheetNo":
       (deed.landParcels || []).forEach((lp) => check(lp.sheetNo, "Sheet No.", "sheetNo"));
       break;
+    case "schedule":
+      (deed.landParcels || []).forEach((lp) => check(lp.schedule, "Schedule", "schedule"));
+      break;
     case "title":
       check(deed.title, "Title", "title");
       break;
@@ -166,6 +170,7 @@ export function matchesDeed(deed, field, value, exact = false) {
       (deed.landParcels || []).forEach((lp) => {
         check(lp.mouja, "Mouza", "mouja");
         check(lp.sheetNo, "Sheet No.", "sheetNo");
+        check(lp.schedule, "Schedule", "schedule");
         check(lp.area, "Area", "area");
         (lp.khatiyas || []).forEach((k) => {
           check(k.rs, "Khatian No. (RS)", "khatiyaNoRS");

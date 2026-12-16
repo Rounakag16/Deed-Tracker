@@ -49,6 +49,7 @@ const landParcelSchema = new mongoose.Schema(
     areaUnit: areaUnitField,
     mouja: { type: String, default: "" },
     sheetNo: { type: String, default: "" },
+    schedule: { type: String, default: "" },
     khatiyas: { type: [khatiyaSchema], default: () => [{ rs: "", lr: "" }] },
     plots: { type: [plotSchema], default: () => [{ rs: "", lr: "", area: "", areaUnit: "" }] },
   },

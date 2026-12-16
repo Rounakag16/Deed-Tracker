@@ -323,6 +323,10 @@ export default function LineageGraph({ workspace, onBack, initialSelectedId }) {
                 </dd>
               </div>
               <div>
+                <dt className="text-xs text-ink-faint">Schedule</dt>
+                <dd className="break-words">{selectedDeed.landParcels?.map((lp) => lp.schedule).filter(Boolean).join(", ") || "—"}</dd>
+              </div>
+              <div>
                 <dt className="text-xs text-ink-faint">Total Purchase Area</dt>
                 <dd>{selectedDeed.landParcels?.map((lp) => displayArea(lp.area, lp.areaUnit)).filter(Boolean).join(", ") || "—"}</dd>
               </div>

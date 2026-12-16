@@ -291,6 +291,13 @@ export default function DeedCard({
                   )}
                 </div>
 
+                {lp.schedule && (
+                  <div className="text-[10px] text-ink-faint break-words">
+                    <span className="font-semibold uppercase tracking-wider text-[9px]">Schedule:</span>{" "}
+                    <span className="text-ink">{highlightVal(lp.schedule, "schedule")}</span>
+                  </div>
+                )}
+
                 {(lp.khatiyas || []).some((k) => k.rs || k.lr || k.number) && (
                   <div className="text-[10px] text-ink-faint flex items-center gap-1 flex-wrap">
                     <span className="font-semibold uppercase tracking-wider text-[9px]">Khatians:</span>
@@ -335,7 +342,7 @@ export default function DeedCard({
                         ))}
                         {plotAreaTotal(lp.plots) && (
                           <tr className="bg-surface-raised/60 font-semibold">
-                            <td colSpan={2} className="py-0.5 px-2 text-ink-faint font-sans">Total Plot Area</td>
+                            <td colSpan={2} className="py-0.5 px-2 text-ink-faint font-sans">Total Area</td>
                             <td className="py-0.5 px-2 text-verdigris">{plotAreaTotal(lp.plots)}</td>
                           </tr>
                         )}

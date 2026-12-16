@@ -193,7 +193,7 @@ One workspace = one land tract/area a user is tracking. No further nesting.
   sellers:    [{ name, fatherName }],
   deedInfo: { deedNumber, volumeNumber, pageNumber, officeNumber },
   landParcels: [{
-    area, areaUnit, mouja, sheetNo,     // areaUnit: ACRE|KATHA|CHATTAK|SQ FEET|DECIMAL
+    area, areaUnit, mouja, sheetNo, schedule, // areaUnit: ACRE|KATHA|CHATTAK|SQ FEET|DECIMAL
     khatiyas: [{ rs, lr, number }],     // number: only on deeds saved before the RS/LR split
     plots: [{ rs, lr, area, areaUnit }],
   }],
@@ -255,7 +255,7 @@ No authentication on any route (see Authentication section).
 | GET | `/workspaces/:workspaceId/relationships` | List edges in a workspace |
 | POST | `/workspaces/:workspaceId/relationships` | Create one or many edges - body `{ relationships: [...] }`. Rejects any edge that is a self-loop or would close a multi-hop cycle (400, all-or-nothing). Duplicate edges are silently skipped (207 response) |
 | DELETE | `/workspaces/:workspaceId/relationships/:relationshipId` | Delete one edge |
-| GET | `/search?q=&topic=&workspaceId=&page=&limit=` | Search deeds, paginated. `topic` is one of `all, purchaser, seller, deedNo, volumeNo, pageNo, officeNo, mouja, sheetNo, khatiyaNo, khatiyaNoRS, khatiyaNoLR, plotNoRS, plotNoLR`. `workspaceId` is optional - omit to search across all workspaces. Returns `{ results, total, page, limit }`; each result has its immediate parent/child deed ids attached for context |
+| GET | `/search?q=&topic=&workspaceId=&page=&limit=` | Search deeds, paginated. `topic` is one of `all, purchaser, seller, deedNo, volumeNo, pageNo, officeNo, mouja, sheetNo, schedule, khatiyaNo, khatiyaNoRS, khatiyaNoLR, plotNoRS, plotNoLR`. `workspaceId` is optional - omit to search across all workspaces. Returns `{ results, total, page, limit }`; each result has its immediate parent/child deed ids attached for context |
 | POST | `/auth/login` | Public. `{ username, password }` -> `{ user }` + session cookie. 401 generic error, 429 when locked/throttled |
 | POST | `/auth/logout` | Public. Revokes the current session, clears cookie |
 | GET | `/auth/me` | Public. `{ user }` or 401 |
@@ -562,8 +562,8 @@ Khatian RS/LR, plot totals, link remarks:
 - Khatians have RS and LR numbers like plots. A pre-split `number` is still
   shown and searchable (under both RS and LR); the form offers to file it as
   RS or LR.
-- "Total Area" is now labelled "Total Purchase Area".
-- "Total Plot Area" per parcel is computed, never stored
+- A parcel's own area is labelled "Total Purchase Area" (was "Total Area").
+- "Total Area" (sum of plot areas) per parcel is computed, never stored
   (`plotAreaTotal` in both `utils/units.js`). Blank or non-numeric areas
   count as 0; the total is always in DECIMAL.
 - A link has one free-text `remark` in the API, stored in `note`. The old

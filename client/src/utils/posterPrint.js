@@ -240,6 +240,7 @@ function renderPrintCardHtml(deed, pos, scale = 1, highlightHits = null, hasAnyA
             <span><strong>${highlightedMouja || "—"}</strong>${lp.sheetNo ? ` (Sheet ${highlightedSheet})` : ""}</span>
             ${lp.area ? `<span style="font-weight: 600; color: #166534;">${highlightedArea}</span>` : ""}
           </div>
+          ${lp.schedule ? `<div style="font-size: 9px; color: #475569; overflow-wrap: anywhere;">Schedule: ${highlightValHtml(lp.schedule, "schedule", highlightHits)}</div>` : ""}
           ${khatiyasHtml ? `<div style="font-size: 9px; color: #475569;">Khatians: ${khatiyasHtml}</div>` : ""}
           ${
             (lp.plots || []).length > 0
@@ -253,7 +254,7 @@ function renderPrintCardHtml(deed, pos, scale = 1, highlightHits = null, hasAnyA
                   ${
                     plotAreaTotal(lp.plots)
                       ? `<tr style="background: #f8fafc; font-weight: 600;">
-                    <td colspan="2" style="padding: 1px 4px; border: 1px solid #cbd5e1;">Total Plot Area</td>
+                    <td colspan="2" style="padding: 1px 4px; border: 1px solid #cbd5e1;">Total Area</td>
                     <td style="padding: 1px 4px; border: 1px solid #cbd5e1;">${escapeHtml(plotAreaTotal(lp.plots))}</td>
                   </tr>`
                       : ""

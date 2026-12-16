@@ -20,6 +20,7 @@ const TOPIC_FIELDS = {
   officeNo: ["deedInfo.officeNumber"],
   mouja: ["landParcels.mouja"],
   sheetNo: ["landParcels.sheetNo"],
+  schedule: ["landParcels.schedule"],
   // `number` is a khatian saved before the RS/LR split - it could be either.
   khatiyaNo: ["landParcels.khatiyas.rs", "landParcels.khatiyas.lr", "landParcels.khatiyas.number"],
   khatiyaNoRS: ["landParcels.khatiyas.rs", "landParcels.khatiyas.number"],

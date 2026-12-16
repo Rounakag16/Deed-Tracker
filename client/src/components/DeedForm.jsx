@@ -10,6 +10,7 @@ const blankParcel = () => ({
   areaUnit: DEFAULT_AREA_UNIT,
   mouja: "",
   sheetNo: "",
+  schedule: "",
   khatiyas: [blankKhatiya()],
   plots: [blankPlot()],
 });
@@ -200,6 +201,15 @@ function LandParcelEditor({ parcels, onChange }) {
                   onChange={(e) => updateParcel(i, "sheetNo", e.target.value)}
                 />
               </div>
+              <div className="col-span-2">
+                <label className={labelCls}>Schedule</label>
+                <input
+                  className={inputCls}
+                  placeholder="Schedule Number"
+                  value={parcel.schedule || ""}
+                  onChange={(e) => updateParcel(i, "schedule", e.target.value)}
+                />
+              </div>
             </div>
 
             <div className="mb-4">
@@ -325,7 +335,7 @@ function LandParcelEditor({ parcels, onChange }) {
                 ))}
               </div>
               <div className="mt-2 flex items-baseline justify-between gap-3 text-xs">
-                <span className="font-medium text-ink-muted uppercase tracking-wider">Total Plot Area</span>
+                <span className="font-medium text-ink-muted uppercase tracking-wider">Total Area</span>
                 <span className="font-mono text-verdigris text-right">{plotAreaTotal(parcel.plots) || "0"}</span>
               </div>
               <button

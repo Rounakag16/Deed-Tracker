@@ -94,10 +94,11 @@ export function renderDeedRecordHtml(deed, parents = [], children = []) {
       <div style="font-weight: 600; font-size: 11px; color: #475569; margin-bottom: 6px; text-transform: uppercase;">
         Parcel #${idx + 1}
       </div>
-      <div class="grid-4" style="grid-template-columns: repeat(3, 1fr); margin-bottom: 8px;">
+      <div class="grid-4" style="margin-bottom: 8px;">
         <div><div class="label">Total Purchase Area</div><div class="value">${escapeHtml(displayArea(lp.area, lp.areaUnit)) || "—"}</div></div>
         <div><div class="label">Mouza</div><div class="value">${escapeHtml(lp.mouja) || "—"}</div></div>
         <div><div class="label">Sheet No.</div><div class="value">${escapeHtml(lp.sheetNo) || "—"}</div></div>
+        <div><div class="label">Schedule</div><div class="value">${escapeHtml(lp.schedule) || "—"}</div></div>
       </div>
       <div style="margin-bottom: 8px;">
         <div class="label">Khatians (RS / LR)</div>
@@ -120,7 +121,7 @@ export function renderDeedRecordHtml(deed, parents = [], children = []) {
           : `<tr><td colspan="3" style="color: #94a3b8; text-align: center;">No plot records</td></tr>`
         }
             ${plotAreaTotal(lp.plots)
-          ? `<tr><td colspan="2"><strong>Total Plot Area</strong></td><td><strong>${escapeHtml(plotAreaTotal(lp.plots))}</strong></td></tr>`
+          ? `<tr><td colspan="2"><strong>Total Area</strong></td><td><strong>${escapeHtml(plotAreaTotal(lp.plots))}</strong></td></tr>`
           : ""
         }
           </tbody>
