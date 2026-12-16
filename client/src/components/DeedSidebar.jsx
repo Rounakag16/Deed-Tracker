@@ -116,14 +116,16 @@ export default function DeedSidebar({ deed, isDraft, onChange, onSave, onDelete,
           </>
         )}
         <div className="flex-1" />
-        <button 
-          type="button" 
-          className="text-verdigris border border-verdigris/30 hover:bg-verdigris/10 text-sm px-4 py-2 rounded-lg transition-colors active:scale-95" 
-          onClick={onDerive}
-          title="Create a new child deed pre-filled with this deed's parcels and linked to it"
-        >
-          Derive Child
-        </button>
+        {onDerive && (
+          <button
+            type="button"
+            className="text-verdigris border border-verdigris/30 hover:bg-verdigris/10 text-sm px-4 py-2 rounded-lg transition-colors active:scale-95"
+            onClick={onDerive}
+            title="Create a new child deed pre-filled with this deed's parcels and linked to it"
+          >
+            Derive Child
+          </button>
+        )}
         {onPrint && (
           <button
             type="button"
@@ -136,9 +138,11 @@ export default function DeedSidebar({ deed, isDraft, onChange, onSave, onDelete,
             </svg>
           </button>
         )}
-        <button type="button" className="text-brick text-sm hover:underline ml-1 transition-colors active:scale-95 px-2" onClick={onDelete}>
-          Delete
-        </button>
+        {onDelete && (
+          <button type="button" className="text-brick text-sm hover:underline ml-1 transition-colors active:scale-95 px-2" onClick={onDelete}>
+            Delete
+          </button>
+        )}
       </div>
     </div>
   );

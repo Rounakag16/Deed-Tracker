@@ -1,6 +1,7 @@
 const express = require("express");
 const Deed = require("../models/Deed");
 const Relationship = require("../models/Relationship");
+const Workspace = require("../models/Workspace");
 const asyncHandler = require("../utils/asyncHandler");
 const { deedAreaErrors } = require("../utils/units");
 
@@ -32,7 +33,14 @@ router.post(
   "/",
   asyncHandler(async (req, res) => {
     const { workspaceId } = req.params;
-    const incoming = Array.isArray(req.body.deeds) ? req.body.deeds : [req.body];
+    if (!(await Workspace.exists({ _id: workspaceId }))) {
+      return res.status(404).json({ error: "Workspace not found" });
+    }
+    const incoming = (Array.isArray(req.body.deeds) ? req.body.deeds : [req.body]).map(
+      // Same stripping as PUT: never let the body pick an _id or workspace.
+      ({ _id, __v, createdAt, updatedAt, workspaceId: _w, _tempId, ...fields }) => fields
+    );
+    if (incoming.length === 0) return res.status(400).json({ error: "No deeds to create" });
     const unitErrors = incoming.flatMap(deedAreaErrors);
     if (unitErrors.length) return res.status(400).json({ error: unitErrors.join("; ") });
     const docs = incoming.map((d) => ({ ...d, workspaceId }));

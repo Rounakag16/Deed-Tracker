@@ -6,7 +6,8 @@
 
 import { computeLayers, computePositions } from "../layout";
 import { isValueMatch } from "./highlightSearch";
-import { formatArea } from "./units";
+import { shortRemark } from "./remark";
+import { decimalNote, displayArea, plotAreaTotal } from "./units";
 import { relationOf } from "./relations";
 
 const MM_TO_PX = 3.7795275591; // 1 mm in CSS pixels at 96 DPI
@@ -152,7 +153,8 @@ export function computePosterGrid(bounds, options = {}) {
   };
 }
 
-const unitSuffixHtml = (unit) => (unit ? ` ${escapeHtml(unit)}` : "");
+const unitSuffixHtml = (value, unit) =>
+  [unit, decimalNote(value, unit)].filter(Boolean).map((t) => ` ${escapeHtml(t)}`).join("");
 
 // Generates the print-optimized HTML for a single deed card.
 // Same order as DeedCard.jsx: Purchaser(s) -> deed details -> Seller(s).
@@ -167,7 +169,7 @@ function renderPrintCardHtml(deed, pos, scale = 1, highlightHits = null, hasAnyA
   const purchasers = deed.purchasers || [];
   const sellers = deed.sellers || [];
   const landParcels = deed.landParcels || [];
-  const totalAreas = landParcels.map((lp) => formatArea(lp.area, lp.areaUnit)).filter(Boolean);
+  const totalAreas = landParcels.map((lp) => displayArea(lp.area, lp.areaUnit)).filter(Boolean);
 
   const distinctColors = highlightHits ? [...new Set(highlightHits.map((h) => h.color))] : [];
   const hasHits = distinctColors.length > 0;
@@ -207,9 +209,17 @@ function renderPrintCardHtml(deed, pos, scale = 1, highlightHits = null, hasAnyA
       (lp) => {
         const highlightedMouja = highlightValHtml(lp.mouja, "mouja", highlightHits);
         const highlightedSheet = highlightValHtml(lp.sheetNo, "sheetNo", highlightHits);
-        const highlightedArea = highlightValHtml(lp.area, "area", highlightHits) + unitSuffixHtml(lp.areaUnit);
+        const highlightedArea = highlightValHtml(lp.area, "area", highlightHits) + unitSuffixHtml(lp.area, lp.areaUnit);
         const khatiyasHtml = (lp.khatiyas || [])
-          .map((k) => highlightValHtml(k.number, "khatiyaNo", highlightHits))
+          .map((k) =>
+            [
+              k.rs && `RS ${highlightValHtml(k.rs, "khatiyaNoRS", highlightHits)}`,
+              k.lr && `LR ${highlightValHtml(k.lr, "khatiyaNoLR", highlightHits)}`,
+              k.number && highlightValHtml(k.number, "khatiyaNo", highlightHits),
+            ]
+              .filter(Boolean)
+              .join(" / ")
+          )
           .filter(Boolean)
           .join(", ");
 
@@ -219,7 +229,7 @@ function renderPrintCardHtml(deed, pos, scale = 1, highlightHits = null, hasAnyA
           <tr>
             <td style="padding: 1px 4px; border: 1px solid #cbd5e1; font-weight: 600;">${highlightValHtml(pl.rs, "plotNoRS", highlightHits) || "—"}</td>
             <td style="padding: 1px 4px; border: 1px solid #cbd5e1;">${highlightValHtml(pl.lr, "plotNoLR", highlightHits) || "—"}</td>
-            <td style="padding: 1px 4px; border: 1px solid #cbd5e1;">${pl.area ? highlightValHtml(pl.area, "area", highlightHits) + unitSuffixHtml(pl.areaUnit) : "—"}</td>
+            <td style="padding: 1px 4px; border: 1px solid #cbd5e1;">${pl.area ? highlightValHtml(pl.area, "area", highlightHits) + unitSuffixHtml(pl.area, pl.areaUnit) : "—"}</td>
           </tr>`
           )
           .join("");
@@ -230,7 +240,7 @@ function renderPrintCardHtml(deed, pos, scale = 1, highlightHits = null, hasAnyA
             <span><strong>${highlightedMouja || "—"}</strong>${lp.sheetNo ? ` (Sheet ${highlightedSheet})` : ""}</span>
             ${lp.area ? `<span style="font-weight: 600; color: #166534;">${highlightedArea}</span>` : ""}
           </div>
-          ${khatiyasHtml ? `<div style="font-size: 9px; color: #475569;">Khatiyas: ${khatiyasHtml}</div>` : ""}
+          ${khatiyasHtml ? `<div style="font-size: 9px; color: #475569;">Khatians: ${khatiyasHtml}</div>` : ""}
           ${
             (lp.plots || []).length > 0
               ? `<table style="width: 100%; border-collapse: collapse; margin-top: 2px; font-size: 8.5px;">
@@ -240,6 +250,14 @@ function renderPrintCardHtml(deed, pos, scale = 1, highlightHits = null, hasAnyA
                     <td style="padding: 1px 4px; border: 1px solid #cbd5e1;">Area</td>
                   </tr>
                   ${plotsHtml}
+                  ${
+                    plotAreaTotal(lp.plots)
+                      ? `<tr style="background: #f8fafc; font-weight: 600;">
+                    <td colspan="2" style="padding: 1px 4px; border: 1px solid #cbd5e1;">Total Plot Area</td>
+                    <td style="padding: 1px 4px; border: 1px solid #cbd5e1;">${escapeHtml(plotAreaTotal(lp.plots))}</td>
+                  </tr>`
+                      : ""
+                  }
                 </table>`
               : ""
           }
@@ -330,8 +348,7 @@ export function printTiledPoster(deeds, relationships, workspaceName, options = 
   const graphEdges = relationships.map((r) => ({
     sourceKey: String(r.sourceDeedId),
     targetKey: String(r.targetDeedId),
-    areaTransferred: r.areaTransferred,
-    areaTransferredUnit: r.areaTransferredUnit,
+    remark: shortRemark(r.remark),
     _id: r._id,
   }));
 
@@ -391,11 +408,12 @@ export function printTiledPoster(deeds, relationships, workspaceName, options = 
       const x2 = tgtPos.x + 210;
       const y2 = tgtPos.y;
       const midY = (y1 + y2) / 2;
+      const labelW = Math.max(50, e.remark.length * 6 + 10); // rough fit for 9px bold text
 
       return `
         <g>
           <path d="M ${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}" fill="none" stroke="#0f172a" stroke-width="2" marker-end="url(#arrow)" />
-          ${e.areaTransferred ? `<rect x="${(x1 + x2) / 2 - 25}" y="${midY - 14}" width="50" height="15" rx="3" fill="#fff" stroke="#94a3b8" stroke-width="1"/><text x="${(x1 + x2) / 2}" y="${midY - 3}" font-size="9" font-family="-apple-system, sans-serif" font-weight="bold" fill="#0f172a" text-anchor="middle">${escapeHtml(formatArea(e.areaTransferred, e.areaTransferredUnit))}</text>` : ""}
+          ${e.remark ? `<rect x="${(x1 + x2) / 2 - labelW / 2}" y="${midY - 14}" width="${labelW}" height="15" rx="3" fill="#fff" stroke="#94a3b8" stroke-width="1"/><text x="${(x1 + x2) / 2}" y="${midY - 3}" font-size="9" font-family="-apple-system, sans-serif" font-weight="bold" fill="#0f172a" text-anchor="middle">${escapeHtml(e.remark)}</text>` : ""}
         </g>
       `;
     })

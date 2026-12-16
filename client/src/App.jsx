@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { api, setUnauthorizedHandler } from "./api";
 import LandingPage from "./components/LandingPage";
 import LoginPage from "./components/LoginPage";
@@ -15,6 +15,7 @@ import SearchWorkspace from "./components/SearchWorkspace";
 import LineageGraph from "./components/LineageGraph";
 import DeedTableView from "./components/DeedTableView";
 import CommandPalette from "./components/CommandPalette";
+import { customConfirm } from "./utils/confirm";
 
 export default function App() {
   // Auth gate: "checking" until we know; then "out" (landing/sign-in) or "in".
@@ -27,8 +28,30 @@ export default function App() {
   const [tab, setTab] = useState("canvas"); // "canvas" | "search" | "lineage" | "table"
   const [selectedDeedId, setSelectedDeedId] = useState(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [navError, setNavError] = useState("");
+  // True while the canvas holds drafts/links/sidebar edits not yet saved.
+  // Leaving the canvas unmounts it, which would silently discard them.
+  const unsavedRef = useRef(false);
+  const handleUnsavedChange = useCallback((v) => {
+    unsavedRef.current = v;
+  }, []);
+
+  const confirmLeave = async () => {
+    if (tab !== "canvas" || !unsavedRef.current) return true;
+    const ok = await customConfirm("You have unsaved deeds, links or edits on the canvas. Leave and discard them?");
+    if (ok) unsavedRef.current = false;
+    return ok;
+  };
+
+  const switchTab = async (next) => {
+    if (next === tab) return;
+    if (!(await confirmLeave())) return;
+    setTab(next);
+  };
 
   const handleSelectSearchResult = async (deed) => {
+    if (!(await confirmLeave())) return;
+    setNavError("");
     if (workspace && String(deed.workspaceId) === String(workspace._id)) {
       setSelectedDeedId(deed._id);
       setTab("lineage");
@@ -36,10 +59,21 @@ export default function App() {
     }
     // Result belongs to a different workspace than the one currently open -
     // switch to it first.
-    const ws = await api.getWorkspace(deed.workspaceId);
-    setWorkspace(ws);
-    setSelectedDeedId(deed._id);
-    setTab("lineage");
+    try {
+      const ws = await api.getWorkspace(deed.workspaceId);
+      setWorkspace(ws);
+      setSelectedDeedId(deed._id);
+      setTab("lineage");
+    } catch (e) {
+      setNavError(`Could not open that deed's workspace: ${e.message}`);
+    }
+  };
+
+  const leaveWorkspace = async () => {
+    if (!(await confirmLeave())) return;
+    setWorkspace(null);
+    setTab("canvas");
+    setSelectedDeedId(null);
   };
 
   const resetAppState = () => {
@@ -101,6 +135,7 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
+    if (!(await confirmLeave())) return;
     await api.logout().catch(() => {});
     signOutEverywhere();
     setUser(null);
@@ -167,13 +202,13 @@ export default function App() {
       <div className="bg-surface border-b border-border shrink-0">
         <div className="max-w-6xl mx-auto px-4 flex items-center gap-4">
           <button
-            onClick={() => setWorkspace(null)}
+            onClick={leaveWorkspace}
             className="text-sm text-ink-faint hover:text-ink-muted py-3"
           >
             ← All workspaces
           </button>
           <button
-            onClick={() => setTab("canvas")}
+            onClick={() => switchTab("canvas")}
             className={`py-3 border-b-2 text-sm px-2 ${
               tab === "canvas" ? "border-brass font-medium text-ink" : "border-transparent text-ink-muted hover:text-ink"
             }`}
@@ -181,7 +216,7 @@ export default function App() {
             Workspace
           </button>
           <button
-            onClick={() => setTab("search")}
+            onClick={() => switchTab("search")}
             className={`py-3 border-b-2 text-sm px-2 ${
               tab === "search" ? "border-brass font-medium text-ink" : "border-transparent text-ink-muted hover:text-ink"
             }`}
@@ -189,7 +224,7 @@ export default function App() {
             Search
           </button>
           <button
-            onClick={() => setTab("table")}
+            onClick={() => switchTab("table")}
             className={`py-3 border-b-2 text-sm px-2 flex items-center gap-1.5 ${
               tab === "table" ? "border-brass font-medium text-ink" : "border-transparent text-ink-muted hover:text-ink"
             }`}
@@ -198,6 +233,14 @@ export default function App() {
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 10h18M3 14h18M10 4v16M4 4h16a1 1 0 011 1v14a1 1 0 01-1 1H4a1 1 0 01-1-1V5a1 1 0 011-1z" />
             </svg>
             Table
+          </button>
+          <button
+            onClick={() => switchTab("lineage")}
+            className={`py-3 border-b-2 text-sm px-2 ${
+              tab === "lineage" ? "border-brass font-medium text-ink" : "border-transparent text-ink-muted hover:text-ink"
+            }`}
+          >
+            Lineage
           </button>
           <div className="flex-1" />
           <button
@@ -214,9 +257,16 @@ export default function App() {
         </div>
       </div>
 
+      {navError && (
+        <div className="bg-brick/10 border-b border-brick/30 text-brick px-4 py-2 text-sm flex items-center gap-3">
+          <span className="flex-1">{navError}</span>
+          <button onClick={() => setNavError("")} className="text-xs hover:underline">Dismiss</button>
+        </div>
+      )}
+
       <div className="flex-1 min-h-0 overflow-auto">
         {tab === "canvas" ? (
-          <Canvas workspace={workspace} onView={() => setTab("lineage")} />
+          <Canvas workspace={workspace} onView={() => switchTab("lineage")} onUnsavedChange={handleUnsavedChange} />
         ) : tab === "search" ? (
           <SearchWorkspace workspace={workspace} />
         ) : tab === "table" ? (
@@ -227,7 +277,7 @@ export default function App() {
         ) : (
           <LineageGraph
             workspace={workspace}
-            onBack={() => setTab("canvas")}
+            onBack={() => switchTab("canvas")}
             initialSelectedId={selectedDeedId}
           />
         )}
@@ -236,7 +286,7 @@ export default function App() {
       {paletteOpen && (
         <CommandPalette
           workspace={workspace}
-          onSelectDeed={(deed) => { handleSelectSearchResult(deed); setPaletteOpen(false); }}
+          onSelectDeed={(deed) => { setPaletteOpen(false); handleSelectSearchResult(deed); }}
           onClose={() => setPaletteOpen(false)}
         />
       )}

@@ -50,9 +50,9 @@ Runs on http://localhost:5173, proxies /api to the server.
 
 - **Workspace** — one dedicated area/land tract. Holds many deeds.
 - **Deed** — same fields as before (purchasers, sellers, deedInfo, landParcels
-  with khatiyas/plots), plus `workspaceId`.
+  with khatians/plots), plus `workspaceId`.
 - **Relationship** — a directed edge `{ workspaceId, sourceDeedId, targetDeedId,
-  areaTransferred, note }` meaning "targetDeed derives from sourceDeed". A deed
+  remark }` meaning "targetDeed derives from sourceDeed". A deed
   can be the source or target of any number of edges, which is what lets a
   deed converge from several parents or diverge into several children.
   "Siblings" are just deeds that share the same source edge — no separate

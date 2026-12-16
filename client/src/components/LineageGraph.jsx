@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import { computeLayers, computePositions } from "../layout";
 import { deedLabel } from "../utils/deedLabel";
-import { formatArea } from "../utils/units";
+import { shortRemark } from "../utils/remark";
+import { displayArea } from "../utils/units";
 
 const NODE_W = 190;
 const NODE_H = 60;
@@ -67,9 +68,18 @@ export default function LineageGraph({ workspace, onBack, initialSelectedId }) {
     return matched;
   }, [findQuery, deeds]);
 
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
   useEffect(() => {
-    api.listDeeds(workspace._id).then(setDeeds);
-    api.listRelationships(workspace._id).then(setRelationships);
+    setLoading(true);
+    setLoadError("");
+    Promise.all([api.listDeeds(workspace._id), api.listRelationships(workspace._id)])
+      .then(([ds, rs]) => {
+        setDeeds(ds);
+        setRelationships(rs);
+      })
+      .catch((e) => setLoadError(`Could not load this workspace: ${e.message}`))
+      .finally(() => setLoading(false));
   }, [workspace._id]);
 
   const { positions, edges, width, height } = useMemo(() => {
@@ -111,10 +121,12 @@ export default function LineageGraph({ workspace, onBack, initialSelectedId }) {
     ? relationships.filter((r) => String(r.sourceDeedId) === selectedId)
     : [];
 
-  if (deeds.length === 0) {
+  if (loading || loadError || deeds.length === 0) {
     return (
       <div className="max-w-6xl mx-auto py-8 px-4">
-        <p className="text-ink-faint">No deeds in this workspace yet.</p>
+        <p className={loadError ? "text-brick" : "text-ink-faint"}>
+          {loadError || (loading ? "Loading…" : "No deeds in this workspace yet.")}
+        </p>
       </div>
     );
   }
@@ -208,9 +220,9 @@ export default function LineageGraph({ workspace, onBack, initialSelectedId }) {
                   strokeWidth="1.5"
                   markerEnd="url(#arrowhead)"
                 />
-                {e.areaTransferred && (
-                  <text x={(x1 + x2) / 2} y={midY - 4} fontSize="10" fill={C_INK_MUTED} textAnchor="middle">
-                    {formatArea(e.areaTransferred, e.areaTransferredUnit)}
+                {e.remark && (
+                  <text x={(x1 + x2) / 2} y={midY - 4} fontSize="10" fill={C_INK_MUTED} stroke={C_SURFACE} strokeWidth="5" strokeLinejoin="round" paintOrder="stroke" textAnchor="middle">
+                    {shortRemark(e.remark)}
                   </text>
                 )}
               </g>
@@ -304,15 +316,15 @@ export default function LineageGraph({ workspace, onBack, initialSelectedId }) {
                 <dd>{selectedDeed.sellers?.map((s) => s.name).filter(Boolean).join(", ") || "—"}</dd>
               </div>
               <div>
-                <dt className="text-xs text-ink-faint">Mouja / Sheet No.</dt>
+                <dt className="text-xs text-ink-faint">Mouza / Sheet No.</dt>
                 <dd>
                   {selectedDeed.landParcels?.map((lp) => lp.mouja).filter(Boolean).join(", ") || "—"} /{" "}
                   {selectedDeed.landParcels?.map((lp) => lp.sheetNo).filter(Boolean).join(", ") || "—"}
                 </dd>
               </div>
               <div>
-                <dt className="text-xs text-ink-faint">Total Area</dt>
-                <dd>{selectedDeed.landParcels?.map((lp) => formatArea(lp.area, lp.areaUnit)).filter(Boolean).join(", ") || "—"}</dd>
+                <dt className="text-xs text-ink-faint">Total Purchase Area</dt>
+                <dd>{selectedDeed.landParcels?.map((lp) => displayArea(lp.area, lp.areaUnit)).filter(Boolean).join(", ") || "—"}</dd>
               </div>
             </dl>
 
@@ -334,7 +346,7 @@ export default function LineageGraph({ workspace, onBack, initialSelectedId }) {
                         >
                           {src ? deedLabel(src) : "(deleted deed)"}
                         </button>
-                        {r.areaTransferred ? ` — ${formatArea(r.areaTransferred, r.areaTransferredUnit)}` : ""}
+                        {r.remark ? ` — ${r.remark}` : ""}
                       </li>
                     );
                   })}
@@ -360,7 +372,7 @@ export default function LineageGraph({ workspace, onBack, initialSelectedId }) {
                         >
                           {tgt ? deedLabel(tgt) : "(deleted deed)"}
                         </button>
-                        {r.areaTransferred ? ` — ${formatArea(r.areaTransferred, r.areaTransferredUnit)}` : ""}
+                        {r.remark ? ` — ${r.remark}` : ""}
                       </li>
                     );
                   })}

@@ -4,20 +4,16 @@ const Deed = require("../models/Deed");
 const Relationship = require("../models/Relationship");
 const Workspace = require("../models/Workspace");
 const asyncHandler = require("../utils/asyncHandler");
+const { remarkOf } = require("../utils/linkRemark");
+const { relationOf } = require("../utils/relations");
+const { displayArea, plotAreaTotal } = require("../utils/units");
 
 const router = express.Router({ mergeParams: true });
 
-const formatArea = (value, unit) => {
-  const v = (value ?? "").toString().trim();
-  if (!v) return "";
-  return unit ? `${v} ${unit}` : v;
-};
-
-// "Ram (F/O Shyam)" - relation defaults to F/O for deeds saved before the
-// relation field existed.
+// "Ram (S/O Shyam)", or "Ram (Shyam)" when no relation has been chosen.
 const personText = (p) => {
   const rel = (p.fatherName || "").trim();
-  return rel ? `${p.name} (${p.relation || "F/O"} ${rel})` : p.name;
+  return rel ? `${p.name} (${`${relationOf(p)} ${rel}`.trim()})` : p.name;
 };
 
 function deedLabel(deed) {
@@ -81,6 +77,13 @@ router.get(
   workbook.created = new Date();
 
   // ---- Sheet 1: Deeds ----
+  const khatiyaText = (deed, field) =>
+    (deed.landParcels || [])
+      .flatMap((lp) => (lp.khatiyas || []).map((k) => k[field]))
+      .filter(Boolean)
+      .join(", ");
+  const hasOldKhatiya = deeds.some((d) => khatiyaText(d, "number"));
+
   const deedsSheet = workbook.addWorksheet("Deeds");
   deedsSheet.columns = [
     { header: "Deed No.", key: "deedNumber", width: 14 },
@@ -89,12 +92,16 @@ router.get(
     { header: "Office No.", key: "officeNumber", width: 12 },
     { header: "Purchasers", key: "purchasers", width: 30 },
     { header: "Sellers", key: "sellers", width: 30 },
-    { header: "Mouja(s)", key: "mouja", width: 20 },
+    { header: "Mouza(s)", key: "mouja", width: 20 },
     { header: "Sheet No.(s)", key: "sheetNo", width: 16 },
-    { header: "Khatiya No.(s)", key: "khatiya", width: 20 },
+    { header: "Khatian RS", key: "khatiyaRs", width: 16 },
+    { header: "Khatian LR", key: "khatiyaLr", width: 16 },
+    // Only while some deeds still have a number from before the RS/LR split.
+    ...(hasOldKhatiya ? [{ header: "Khatian (RS/LR not set)", key: "khatiyaOld", width: 22 }] : []),
     { header: "Plot RS", key: "plotRs", width: 16 },
     { header: "Plot LR", key: "plotLr", width: 16 },
-    { header: "Total Area", key: "area", width: 14 },
+    { header: "Total Plot Area", key: "plotArea", width: 18 },
+    { header: "Total Purchase Area", key: "area", width: 34 },
     { header: "Root Ancestor Deed(s)", key: "rootAncestors", width: 30 },
   ];
   deedsSheet.getRow(1).font = { bold: true };
@@ -115,10 +122,9 @@ router.get(
       sellers: (deed.sellers || []).filter((s) => s.name).map(personText).join(", "),
       mouja: (deed.landParcels || []).map((lp) => lp.mouja).filter(Boolean).join(", "),
       sheetNo: (deed.landParcels || []).map((lp) => lp.sheetNo).filter(Boolean).join(", "),
-      khatiya: (deed.landParcels || [])
-        .flatMap((lp) => (lp.khatiyas || []).map((k) => k.number))
-        .filter(Boolean)
-        .join(", "),
+      khatiyaRs: khatiyaText(deed, "rs"),
+      khatiyaLr: khatiyaText(deed, "lr"),
+      khatiyaOld: khatiyaText(deed, "number"),
       plotRs: (deed.landParcels || [])
         .flatMap((lp) => (lp.plots || []).map((p) => p.rs))
         .filter(Boolean)
@@ -127,7 +133,8 @@ router.get(
         .flatMap((lp) => (lp.plots || []).map((p) => p.lr))
         .filter(Boolean)
         .join(", "),
-      area: (deed.landParcels || []).map((lp) => formatArea(lp.area, lp.areaUnit)).filter(Boolean).join(", "),
+      plotArea: (deed.landParcels || []).map((lp) => plotAreaTotal(lp.plots)).filter(Boolean).join(", "),
+      area: (deed.landParcels || []).map((lp) => displayArea(lp.area, lp.areaUnit)).filter(Boolean).join(", "),
       rootAncestors: roots.length ? roots.join(" | ") : "(this is a root deed)",
     });
   }
@@ -137,8 +144,7 @@ router.get(
   relSheet.columns = [
     { header: "Source Deed (parent)", key: "source", width: 30 },
     { header: "Target Deed (derived)", key: "target", width: 30 },
-    { header: "Area/Share Transferred", key: "area", width: 22 },
-    { header: "Note", key: "note", width: 30 },
+    { header: "Remark", key: "remark", width: 40 },
   ];
   relSheet.getRow(1).font = { bold: true };
 
@@ -148,17 +154,19 @@ router.get(
     relSheet.addRow({
       source: source ? deedLabel(source) : "(deleted deed)",
       target: target ? deedLabel(target) : "(deleted deed)",
-      area: formatArea(rel.areaTransferred, rel.areaTransferredUnit),
-      note: rel.note || "",
+      remark: remarkOf(rel),
     });
   }
 
-  const filename = `${workspace.name.replace(/[^a-z0-9]/gi, "_")}_export.xlsx`;
+  // ASCII fallback for old clients plus an RFC 5987 UTF-8 name, so a
+  // workspace named in Bengali/Hindi doesn't download as "_____export.xlsx".
+  const asciiName = `${workspace.name.replace(/[^a-z0-9]/gi, "_").replace(/_+/g, "_") || "workspace"}_export.xlsx`;
+  const utf8Name = encodeURIComponent(`${workspace.name.trim() || "workspace"}_export.xlsx`);
   res.setHeader(
     "Content-Type",
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
   );
-  res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+  res.setHeader("Content-Disposition", `attachment; filename="${asciiName}"; filename*=UTF-8''${utf8Name}`);
 
     await workbook.xlsx.write(res);
     res.end();

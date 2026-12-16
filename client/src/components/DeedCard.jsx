@@ -1,5 +1,5 @@
 import { isValueMatch } from "../utils/highlightSearch";
-import { formatArea } from "../utils/units";
+import { decimalNote, displayArea, plotAreaTotal } from "../utils/units";
 import { relationOf } from "../utils/relations";
 
 // DeedCard.jsx - Displays the complete details of a deed directly
@@ -26,7 +26,7 @@ export default function DeedCard({
   const sellers = deed.sellers || [];
   const landParcels = deed.landParcels || [];
 
-  const totalAreas = landParcels.map((lp) => formatArea(lp.area, lp.areaUnit)).filter(Boolean);
+  const totalAreas = landParcels.map((lp) => displayArea(lp.area, lp.areaUnit)).filter(Boolean);
   const hasConnections = parentCount > 0 || childCount > 0;
 
   // Track distinct highlight colors
@@ -126,7 +126,7 @@ export default function DeedCard({
                 <span className="font-medium text-ink">{highlightVal(p.name, nameKey) || "—"}</span>
                 {p.fatherName && (
                   <span className="text-[10px] text-ink-muted">
-                    <span className="text-ink-faint">{relationOf(p)} </span>
+                    {relationOf(p) && <span className="text-ink-faint">{relationOf(p)} </span>}
                     {highlightVal(p.fatherName, relativeKey)}
                   </span>
                 )}
@@ -286,20 +286,24 @@ export default function DeedCard({
                   {lp.area && (
                     <span className="font-mono text-[10px] text-verdigris bg-verdigris/10 px-1.5 py-0.2 rounded">
                       {highlightVal(lp.area, "area")}
-                      {lp.areaUnit ? ` ${lp.areaUnit}` : ""}
+                      {lp.areaUnit ? ` ${lp.areaUnit}` : ""} {decimalNote(lp.area, lp.areaUnit)}
                     </span>
                   )}
                 </div>
 
-                {(lp.khatiyas || []).some((k) => k.number) && (
+                {(lp.khatiyas || []).some((k) => k.rs || k.lr || k.number) && (
                   <div className="text-[10px] text-ink-faint flex items-center gap-1 flex-wrap">
-                    <span className="font-semibold uppercase tracking-wider text-[9px]">Khatiyas:</span>
-                    {(lp.khatiyas || []).filter((k) => k.number).map((k, ki) => (
+                    <span className="font-semibold uppercase tracking-wider text-[9px]">Khatians:</span>
+                    {(lp.khatiyas || []).filter((k) => k.rs || k.lr || k.number).map((k, ki) => (
                       <span
                         key={ki}
                         className="bg-surface-raised border border-border/60 text-ink px-1 rounded font-mono text-[10px]"
                       >
-                        {highlightVal(k.number, "khatiyaNo")}
+                        {k.rs && <>RS {highlightVal(k.rs, "khatiyaNoRS")}</>}
+                        {k.rs && k.lr && " / "}
+                        {k.lr && <>LR {highlightVal(k.lr, "khatiyaNoLR")}</>}
+                        {(k.rs || k.lr) && k.number && " / "}
+                        {k.number && highlightVal(k.number, "khatiyaNo")}
                       </span>
                     ))}
                   </div>
@@ -325,10 +329,16 @@ export default function DeedCard({
                               {highlightVal(pl.lr, "plotNoLR") || "—"}
                             </td>
                             <td className="py-0.5 px-2 text-ink-muted">
-                              {pl.area ? <>{highlightVal(pl.area, "area")}{pl.areaUnit ? ` ${pl.areaUnit}` : ""}</> : "—"}
+                              {pl.area ? <>{highlightVal(pl.area, "area")}{pl.areaUnit ? ` ${pl.areaUnit}` : ""} {decimalNote(pl.area, pl.areaUnit)}</> : "—"}
                             </td>
                           </tr>
                         ))}
+                        {plotAreaTotal(lp.plots) && (
+                          <tr className="bg-surface-raised/60 font-semibold">
+                            <td colSpan={2} className="py-0.5 px-2 text-ink-faint font-sans">Total Plot Area</td>
+                            <td className="py-0.5 px-2 text-verdigris">{plotAreaTotal(lp.plots)}</td>
+                          </tr>
+                        )}
                       </tbody>
                     </table>
                   </div>

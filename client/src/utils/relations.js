@@ -3,19 +3,22 @@
 // `relation` says which relative it is. Keep in sync with
 // server/src/utils/relations.js.
 export const RELATIONS = [
-  { value: "F/O", label: "F/O (Father)" },
-  { value: "M/O", label: "M/O (Mother)" },
+  { value: "S/O", label: "S/O (Son of)" },
+  { value: "D/O", label: "D/O (Daughter of)" },
   { value: "W/O", label: "W/O (Wife of)" },
-  { value: "H/O", label: "H/O (Husband of)" },
+  // Spelled out on purpose: "H/O" on older deeds means "husband of".
+  { value: "Heir of", label: "Heir of" },
 ];
-export const DEFAULT_RELATION = "F/O";
 
-// Deeds saved before this field existed have no relation - they were all
-// entered as father's names, so F/O is the correct reading for them.
-export const relationOf = (person) => person?.relation || DEFAULT_RELATION;
+// Blank until the user picks one. Older deeds may still hold a retired
+// relation (F/O, M/O, H/O) or none; none of those says whether the person is
+// a son, daughter, wife or heir, so they read as "not chosen" rather than a guess.
+export const relationOf = (person) =>
+  RELATIONS.some((r) => r.value === person?.relation) ? person.relation : "";
 
-// "Ram Kumar" + { relation: "W/O", fatherName: "Shyam" } -> "W/O Shyam"
+// "Rina" + { relation: "W/O", fatherName: "Shyam" } -> "W/O Shyam"
+// With no relation chosen, just the relative's name.
 export function relativeText(person) {
   const rel = (person?.fatherName || "").trim();
-  return rel ? `${relationOf(person)} ${rel}` : "";
+  return rel ? `${relationOf(person)} ${rel}`.trim() : "";
 }

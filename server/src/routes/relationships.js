@@ -1,7 +1,8 @@
 const express = require("express");
+const mongoose = require("mongoose");
+const Deed = require("../models/Deed");
 const Relationship = require("../models/Relationship");
 const asyncHandler = require("../utils/asyncHandler");
-const { areaUnitError } = require("../utils/units");
 
 const router = express.Router({ mergeParams: true });
 
@@ -35,7 +36,7 @@ function hasPath(adjacency, start, target) {
 }
 
 // POST /api/workspaces/:workspaceId/relationships
-// Body: { relationships: [ { sourceDeedId, targetDeedId, areaTransferred, areaTransferredUnit, note }, ... ] }
+// Body: { relationships: [ { sourceDeedId, targetDeedId, remark }, ... ] }
 // Supports creating several edges at once - "connect mode" batches its picks
 // and sends them all when you hit Save.
 //
@@ -51,18 +52,34 @@ router.post(
   "/",
   asyncHandler(async (req, res) => {
     const { workspaceId } = req.params;
-    const incoming = Array.isArray(req.body.relationships)
-      ? req.body.relationships
-      : [req.body];
+    const raw = Array.isArray(req.body.relationships) ? req.body.relationships : [req.body];
+    // Whitelist fields - the body must not be able to choose _id/workspaceId.
+    const incoming = raw.map((r) => ({
+      sourceDeedId: String(r?.sourceDeedId ?? ""),
+      targetDeedId: String(r?.targetDeedId ?? ""),
+      note: r?.remark ?? "",
+    }));
+    if (incoming.length === 0) return res.status(400).json({ error: "No links to create" });
 
-    const selfLoop = incoming.find((r) => String(r.sourceDeedId) === String(r.targetDeedId));
+    const selfLoop = incoming.find((r) => r.sourceDeedId === r.targetDeedId);
     if (selfLoop) {
       return res.status(400).json({ error: "A deed cannot derive from itself" });
     }
 
-    for (const r of incoming) {
-      const unitErr = areaUnitError(r.areaTransferred, r.areaTransferredUnit, "Area transferred");
-      if (unitErr) return res.status(400).json({ error: unitErr });
+    if (incoming.some((r) => typeof r.note !== "string")) {
+      return res.status(400).json({ error: "Link remark must be text" });
+    }
+
+    // Both ends must be real deeds in THIS workspace. Without this check a
+    // link could point at a deed in another workspace (or at nothing),
+    // producing edges no view can draw and that cascade deletes miss.
+    const ids = [...new Set(incoming.flatMap((r) => [r.sourceDeedId, r.targetDeedId]))];
+    if (!ids.every((id) => mongoose.isValidObjectId(id))) {
+      return res.status(400).json({ error: "Invalid deed id in link" });
+    }
+    const found = await Deed.countDocuments({ _id: { $in: ids }, workspaceId });
+    if (found !== ids.length) {
+      return res.status(400).json({ error: "A link refers to a deed that is not in this workspace" });
     }
 
     const existing = await Relationship.find({ workspaceId }, "sourceDeedId targetDeedId");
@@ -72,50 +89,48 @@ router.post(
       adjacency.get(s).add(t);
     };
     existing.forEach((r) => addEdge(String(r.sourceDeedId), String(r.targetDeedId)));
+    const existingPairs = new Set(existing.map((r) => `${r.sourceDeedId}>${r.targetDeedId}`));
 
+    // Drop exact duplicates (already saved, or repeated within this batch)
+    // up front instead of relying on the unique index to reject them.
+    const toInsert = [];
+    const seenPairs = new Set();
     for (const r of incoming) {
-      const s = String(r.sourceDeedId);
-      const t = String(r.targetDeedId);
-      if (hasPath(adjacency, t, s)) {
+      const pair = `${r.sourceDeedId}>${r.targetDeedId}`;
+      if (existingPairs.has(pair) || seenPairs.has(pair)) continue;
+      seenPairs.add(pair);
+      if (hasPath(adjacency, r.targetDeedId, r.sourceDeedId)) {
         return res.status(400).json({
-          error: `Linking ${s} → ${t} would create a cycle (a deed derived from itself through an earlier chain)`,
+          error: "That link would create a cycle (a deed derived from itself through an earlier chain)",
         });
       }
-      addEdge(s, t);
+      addEdge(r.sourceDeedId, r.targetDeedId);
+      toInsert.push({ ...r, workspaceId });
     }
 
-    const docs = incoming.map((r) => ({ ...r, workspaceId }));
-    try {
-      const created = await Relationship.insertMany(docs, { ordered: false });
-      res.status(201).json(created);
-    } catch (err) {
-      // Duplicate edges (same source/target pair) are silently ignored;
-      // surface anything else.
-      if (err.code === 11000 || err.writeErrors) {
-        res.status(207).json({ warning: "Some edges already existed and were skipped" });
-      } else {
-        throw err;
-      }
+    const skipped = incoming.length - toInsert.length;
+    const created = toInsert.length ? await Relationship.insertMany(toInsert, { ordered: true }) : [];
+    if (skipped > 0) {
+      return res.status(207).json({ created, warning: `${skipped} link(s) already existed and were skipped` });
     }
+    res.status(201).json(created);
   })
 );
 
 // PUT /api/workspaces/:workspaceId/relationships/:relationshipId
-// Only areaTransferred(+Unit) and note are editable — source/target/workspace are
+// Body: { remark }. Only the remark is editable — source/target/workspace are
 // structural and shouldn't change after creation.
 router.put(
   "/:relationshipId",
   asyncHandler(async (req, res) => {
     const { workspaceId, relationshipId } = req.params;
-    const { areaTransferred, areaTransferredUnit, note } = req.body;
-    if (areaTransferred !== undefined || areaTransferredUnit !== undefined) {
-      const unitErr = areaUnitError(areaTransferred, areaTransferredUnit, "Area transferred");
-      if (unitErr) return res.status(400).json({ error: unitErr });
+    const { remark } = req.body;
+    if (typeof remark !== "string") {
+      return res.status(400).json({ error: "Link remark must be text" });
     }
-    const updates = {};
-    if (areaTransferred !== undefined) updates.areaTransferred = areaTransferred;
-    if (areaTransferredUnit !== undefined) updates.areaTransferredUnit = areaTransferredUnit;
-    if (note !== undefined) updates.note = note;
+    // An older link's area is already part of the remark the user just edited
+    // (see utils/linkRemark.js), so clear it or it would show twice.
+    const updates = { note: remark, areaTransferred: "", areaTransferredUnit: "" };
     const rel = await Relationship.findOneAndUpdate(
       { _id: relationshipId, workspaceId },
       { $set: updates },

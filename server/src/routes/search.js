@@ -2,6 +2,7 @@ const express = require("express");
 const Deed = require("../models/Deed");
 const Relationship = require("../models/Relationship");
 const asyncHandler = require("../utils/asyncHandler");
+const { remarkOf } = require("../utils/linkRemark");
 
 const router = express.Router();
 
@@ -19,7 +20,10 @@ const TOPIC_FIELDS = {
   officeNo: ["deedInfo.officeNumber"],
   mouja: ["landParcels.mouja"],
   sheetNo: ["landParcels.sheetNo"],
-  khatiyaNo: ["landParcels.khatiyas.number"],
+  // `number` is a khatian saved before the RS/LR split - it could be either.
+  khatiyaNo: ["landParcels.khatiyas.rs", "landParcels.khatiyas.lr", "landParcels.khatiyas.number"],
+  khatiyaNoRS: ["landParcels.khatiyas.rs", "landParcels.khatiyas.number"],
+  khatiyaNoLR: ["landParcels.khatiyas.lr", "landParcels.khatiyas.number"],
   plotNoRS: ["landParcels.plots.rs"],
   plotNoLR: ["landParcels.plots.lr"],
   area: ["landParcels.area", "landParcels.plots.area"],
@@ -31,7 +35,7 @@ const MAX_LIMIT = 100;
 
 // Field-scoped search builds a RegExp directly from user input. Land-record
 // values routinely contain regex metacharacters that are meaningful
-// characters in this domain, not markup - a khatiya number like "45(a)", a
+// characters in this domain, not markup - a khatian number like "45(a)", a
 // decimal area like "2.5", a plot note like "3+4" - so escape them before
 // constructing the RegExp. Without this, searching for any of the above
 // either throws (unbalanced "(" is an invalid pattern -> 500) or silently
@@ -42,51 +46,42 @@ function escapeRegex(str) {
 
 // GET /api/search?q=...&topic=all|purchaser|seller|...&workspaceId=optional&page=1&limit=25
 //
-// topic=all uses Mongo's $text operator against the compound text index
-// defined on Deed.js (previously this index existed but was unused - every
-// search, including "all fields", ran per-field regex $or instead).
-// Results are sorted by text relevance score.
-//
-// A scoped topic (e.g. topic=deedNo) still uses regex $or on just that
-// field: Mongo's $text can't be restricted to a subset of an index's
-// fields at query time, so field-scoped search can't use the text index -
-// regex is the correct tool there, not a leftover.
+// Every topic, including "all", is a case-insensitive substring match
+// (regex with the user's input escaped). "all" used to use Mongo's $text
+// index, but $text only matches whole words - typing "12" never found deed
+// "I-1234", and a half-typed name in the Ctrl+K palette found nothing.
+// Workspaces hold at most a few thousand deeds, so scanning is cheap.
+const ALL_FIELDS = [...new Set(Object.values(TOPIC_FIELDS).flat())];
+
 router.get(
   "/",
   asyncHandler(async (req, res) => {
     const { q, topic = "all", workspaceId, exact } = req.query;
-    if (!q || !q.trim()) {
+    if (typeof q !== "string" || !q.trim()) {
       return res.status(400).json({ error: "Query param 'q' is required" });
     }
-    if (topic !== "all" && !TOPIC_FIELDS[topic]) {
+    if (q.length > 200) return res.status(400).json({ error: "Search text is too long" });
+    if (topic !== "all" && !Object.prototype.hasOwnProperty.call(TOPIC_FIELDS, topic)) {
       return res.status(400).json({ error: `Unknown topic '${topic}'` });
     }
 
-    const isExact = exact === "true" || exact === true;
+    const isExact = exact === "true";
     const page = Math.max(1, parseInt(req.query.page, 10) || 1);
     const limit = Math.min(MAX_LIMIT, Math.max(1, parseInt(req.query.limit, 10) || DEFAULT_LIMIT));
 
     const filter = {};
     if (workspaceId) filter.workspaceId = workspaceId;
 
-    let query;
-    let total;
-    if (topic === "all") {
-      filter.$text = { $search: q.trim() };
-      query = Deed.find(filter, { score: { $meta: "textScore" } })
-        .sort({ score: { $meta: "textScore" } })
-        .skip((page - 1) * limit)
-        .limit(limit);
-      total = await Deed.countDocuments(filter);
-    } else {
-      const pattern = isExact ? `^${escapeRegex(q.trim())}$` : escapeRegex(q.trim());
-      const regex = new RegExp(pattern, "i");
-      filter.$or = TOPIC_FIELDS[topic].map((field) => ({ [field]: regex }));
-      query = Deed.find(filter)
-        .skip((page - 1) * limit)
-        .limit(limit);
-      total = await Deed.countDocuments(filter);
-    }
+    const pattern = isExact ? `^${escapeRegex(q.trim())}$` : escapeRegex(q.trim());
+    const regex = new RegExp(pattern, "i");
+    const fields = topic === "all" ? ALL_FIELDS : TOPIC_FIELDS[topic];
+    filter.$or = fields.map((field) => ({ [field]: regex }));
+
+    const query = Deed.find(filter)
+      .sort({ "deedInfo.deedNumber": 1, _id: 1 })
+      .skip((page - 1) * limit)
+      .limit(limit);
+    const total = await Deed.countDocuments(filter);
 
     const deeds = await query;
 
@@ -110,9 +105,7 @@ router.get(
             _id: src?._id || src,
             deedNumber: src?.deedInfo?.deedNumber || "(no deed no.)",
             title: src?.title || "",
-            areaTransferred: e.areaTransferred,
-            areaTransferredUnit: e.areaTransferredUnit,
-            note: e.note,
+            remark: remarkOf(e),
           };
         });
 
@@ -127,9 +120,7 @@ router.get(
             _id: tgt?._id || tgt,
             deedNumber: tgt?.deedInfo?.deedNumber || "(no deed no.)",
             title: tgt?.title || "",
-            areaTransferred: e.areaTransferred,
-            areaTransferredUnit: e.areaTransferredUnit,
-            note: e.note,
+            remark: remarkOf(e),
           };
         });
 

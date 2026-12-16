@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
-import { formatArea } from "../utils/units";
+import { displayArea } from "../utils/units";
 
 const COLS = [
   { key: "deedNumber",  label: "Deed No."   },
@@ -9,16 +9,16 @@ const COLS = [
   { key: "office",      label: "Office"      },
   { key: "purchasers",  label: "Purchasers"  },
   { key: "sellers",     label: "Sellers"     },
-  { key: "mouja",       label: "Mouja"       },
+  { key: "mouja",       label: "Mouza"       },
   { key: "area",        label: "Area"        },
-  { key: "date",        label: "Date"        },
+  { key: "updated",     label: "Updated"     },
   { key: "parents",     label: "↑ Parents"   },
   { key: "children",    label: "↓ Children"  },
 ];
 
-function flatten(deed, relationships) {
-  const parents  = relationships.filter((r) => String(r.targetDeedId) === deed._id).length;
-  const children = relationships.filter((r) => String(r.sourceDeedId) === deed._id).length;
+function flatten(deed, counts) {
+  const parents  = counts.parents.get(deed._id) || 0;
+  const children = counts.children.get(deed._id) || 0;
   return {
     _id:        deed._id,
     deedNumber: deed.deedInfo?.deedNumber   || "",
@@ -28,8 +28,9 @@ function flatten(deed, relationships) {
     purchasers: (deed.purchasers || []).map((p) => p.name).filter(Boolean).join(", "),
     sellers:    (deed.sellers    || []).map((s) => s.name).filter(Boolean).join(", "),
     mouja:      [...new Set((deed.landParcels || []).map((lp) => lp.mouja).filter(Boolean))].join(", "),
-    area:       (deed.landParcels || []).map((lp) => formatArea(lp.area, lp.areaUnit)).filter(Boolean).join(" + "),
-    date:       deed.deedInfo?.registrationDate || "",
+    area:       (deed.landParcels || []).map((lp) => displayArea(lp.area, lp.areaUnit)).filter(Boolean).join(" + "),
+    // ISO timestamp sorts correctly as a string; formatted at render time.
+    updated:    deed.updatedAt || "",
     parents,
     children,
     _raw: deed,
@@ -57,6 +58,7 @@ export default function DeedTableView({ workspace, onSelectDeed }) {
   const [sortCol, setSortCol]             = useState("deedNumber");
   const [sortAsc, setSortAsc]             = useState(true);
   const [selectedId, setSelectedId]       = useState(null);
+  const [loadError, setLoadError]         = useState("");
   const searchRef = useRef(null);
 
   useEffect(() => {
@@ -64,11 +66,14 @@ export default function DeedTableView({ workspace, onSelectDeed }) {
     Promise.all([
       api.listDeeds(workspace._id),
       api.listRelationships(workspace._id),
-    ]).then(([ds, rs]) => {
-      setDeeds(ds);
-      setRelationships(rs);
-      setLoading(false);
-    });
+    ])
+      .then(([ds, rs]) => {
+        setDeeds(ds);
+        setRelationships(rs);
+        setLoadError("");
+      })
+      .catch((e) => setLoadError(`Could not load deeds: ${e.message}`))
+      .finally(() => setLoading(false));
   }, [workspace._id]);
 
   useEffect(() => {
@@ -83,12 +88,18 @@ export default function DeedTableView({ workspace, onSelectDeed }) {
   }, []);
 
   const rows = useMemo(() => {
-    const flat = deeds.map((d) => flatten(d, relationships));
+    const counts = { parents: new Map(), children: new Map() };
+    relationships.forEach((r) => {
+      const t = String(r.targetDeedId), s = String(r.sourceDeedId);
+      counts.parents.set(t, (counts.parents.get(t) || 0) + 1);
+      counts.children.set(s, (counts.children.get(s) || 0) + 1);
+    });
+    const flat = deeds.map((d) => flatten(d, counts));
     const q = query.trim().toLowerCase();
     const filtered = q
       ? flat.filter((r) =>
           Object.entries(r)
-            .filter(([k]) => !k.startsWith("_") && k !== "parents" && k !== "children")
+            .filter(([k]) => !k.startsWith("_") && !["parents", "children", "updated"].includes(k))
             .some(([, v]) => String(v).toLowerCase().includes(q))
         )
       : flat;
@@ -138,14 +149,16 @@ export default function DeedTableView({ workspace, onSelectDeed }) {
             className="pl-8 pr-8 py-1.5 text-sm bg-canvas border border-border-strong rounded-lg text-ink placeholder:text-ink-faint focus:outline-none focus:border-brass focus:ring-1 focus:ring-brass/40 w-64 transition-all"
           />
           {query && (
-            <button onClick={() => setQuery("")} className="absolute right-2 text-ink-faint hover:text-ink text-xs p-0.5">?</button>
+            <button onClick={() => setQuery("")} className="absolute right-2 text-ink-faint hover:text-ink text-xs p-0.5" title="Clear filter">✕</button>
           )}
         </div>
       </div>
 
       {/* Table */}
       <div className="flex-1 min-h-0 overflow-auto">
-        {loading ? (
+        {loadError ? (
+          <div className="m-4 bg-brick/10 border border-brick/30 text-brick px-3 py-2 rounded-lg text-sm">{loadError}</div>
+        ) : loading ? (
           <div className="flex items-center justify-center h-full text-ink-faint text-sm gap-2">
             <svg className="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
               <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
@@ -174,9 +187,9 @@ export default function DeedTableView({ workspace, onSelectDeed }) {
                     <span className="flex items-center gap-1">
                       {col.label}
                       {sortCol === col.key ? (
-                        <span className="text-brass text-[10px]">{sortAsc ? "?" : "?"}</span>
+                        <span className="text-brass text-[10px]">{sortAsc ? "▲" : "▼"}</span>
                       ) : (
-                        <span className="text-[10px] text-ink-faint/30">?</span>
+                        <span className="text-[10px] text-ink-faint/30">↕</span>
                       )}
                     </span>
                   </th>
@@ -226,16 +239,16 @@ export default function DeedTableView({ workspace, onSelectDeed }) {
                       <Highlight text={row.area || "—"} query={q} />
                     </td>
                     <td className="px-3 py-2.5 border-b border-border/40 text-ink-faint text-xs whitespace-nowrap">
-                      {row.date || "—"}
+                      {row.updated ? new Date(row.updated).toLocaleDateString() : "—"}
                     </td>
                     <td className="px-3 py-2.5 border-b border-border/40 text-center text-xs">
                       {row.parents > 0 ? (
-                        <span className="font-mono text-ink-faint text-[11px]" title={`${row.parents} source deed(s)`}>?{row.parents}</span>
+                        <span className="font-mono text-ink-faint text-[11px]" title={`${row.parents} source deed(s)`}>↑{row.parents}</span>
                       ) : <span className="text-ink-faint/20">—</span>}
                     </td>
                     <td className="px-3 py-2.5 border-b border-border/40 text-center text-xs">
                       {row.children > 0 ? (
-                        <span className="font-mono text-brass text-[11px]" title={`${row.children} derived deed(s)`}>?{row.children}</span>
+                        <span className="font-mono text-brass text-[11px]" title={`${row.children} derived deed(s)`}>↓{row.children}</span>
                       ) : <span className="text-ink-faint/20">—</span>}
                     </td>
                   </tr>

@@ -1,12 +1,13 @@
-import { AREA_UNITS, needsUnit } from "../utils/units";
-import { RELATIONS, relationOf, DEFAULT_RELATION } from "../utils/relations";
+import { useRef } from "react";
+import { AREA_UNITS, DEFAULT_AREA_UNIT, convertArea, needsUnit, plotAreaTotal } from "../utils/units";
+import { RELATIONS, relationOf } from "../utils/relations";
 
-const blankPerson = () => ({ name: "", fatherName: "", relation: DEFAULT_RELATION });
-const blankKhatiya = () => ({ number: "" });
-const blankPlot = () => ({ rs: "", lr: "", area: "", areaUnit: "" });
+const blankPerson = () => ({ name: "", fatherName: "", relation: "" });
+const blankKhatiya = () => ({ rs: "", lr: "" });
+const blankPlot = () => ({ rs: "", lr: "", area: "", areaUnit: DEFAULT_AREA_UNIT });
 const blankParcel = () => ({
   area: "",
-  areaUnit: "",
+  areaUnit: DEFAULT_AREA_UNIT,
   mouja: "",
   sheetNo: "",
   khatiyas: [blankKhatiya()],
@@ -34,19 +35,34 @@ const sectionLabelCls = "text-sm font-semibold text-ink mb-3 pb-1 border-b borde
 const selectCls =
   "border bg-canvas text-ink rounded-md px-2 py-2 text-xs focus:outline-none focus:ring-1 transition-all duration-300 shadow-sm";
 
-// Area value + mandatory unit picker. The unit has no default on purpose:
-// the user must actively choose one of AREA_UNITS. If a value is typed but
-// no unit picked, the picker turns brick-red and save is blocked (client-
-// side in Canvas/DeedSidebar, and again on the server).
-function AreaInput({ value, unit, onValueChange, onUnitChange, placeholder, className = "" }) {
+// Area value + unit picker. Starts in DEFAULT_AREA_UNIT; picking another unit
+// converts the number. Only an area saved before units existed has none: its
+// unit isn't guessed, so the picker turns brick-red and save is blocked until
+// one is picked (client-side in Canvas/DeedSidebar, and again on the server).
+function AreaInput({ value, unit, onChange, placeholder, className = "" }) {
   const missing = needsUnit(value, unit);
+  const shownUnit = unit || (missing ? "" : DEFAULT_AREA_UNIT);
+
+  // Always convert from the number as typed, not from the last conversion, so
+  // trying units and coming back gives the original number, not a rounded one.
+  const typed = useRef(null);
+  const changeUnit = (next) => {
+    const t = typed.current;
+    const from = t && t.shown === value && t.shownUnit === unit ? t : { value, unit };
+    // The number stays as it is when it isn't convertible (blank, text), or
+    // when it had no unit to convert from.
+    const shown = next === from.unit ? from.value : convertArea(from.value, from.unit, next) || from.value;
+    typed.current = { value: from.value, unit: from.unit, shown, shownUnit: next };
+    onChange({ area: shown, areaUnit: next });
+  };
+
   return (
     <div className={`flex gap-1 ${className}`}>
       <input
         className={`${inputCls} min-w-0`}
         placeholder={placeholder}
         value={value || ""}
-        onChange={(e) => onValueChange(e.target.value)}
+        onChange={(e) => onChange({ area: e.target.value, areaUnit: shownUnit })}
       />
       <select
         className={`${selectCls} shrink-0 w-[92px] ${
@@ -54,11 +70,11 @@ function AreaInput({ value, unit, onValueChange, onUnitChange, placeholder, clas
             ? "border-brick text-brick focus:border-brick focus:ring-brick"
             : "border-border-strong focus:border-verdigris focus:ring-verdigris"
         }`}
-        value={unit || ""}
-        onChange={(e) => onUnitChange(e.target.value)}
+        value={shownUnit}
+        onChange={(e) => changeUnit(e.target.value)}
         title={missing ? "Select a unit for this area" : "Area unit"}
       >
-        <option value="" disabled={!!unit}>Unit…</option>
+        {missing && <option value="">Unit…</option>}
         {AREA_UNITS.map((u) => (
           <option key={u} value={u}>
             {u}
@@ -89,11 +105,12 @@ function PersonListEditor({ label, people, onChange }) {
               />
               <div className="flex gap-2">
                 <select
-                  className={`${selectCls} shrink-0 w-[132px] border-border-strong focus:border-verdigris focus:ring-verdigris`}
+                  className={`${selectCls} shrink-0 w-[152px] border-border-strong focus:border-verdigris focus:ring-verdigris`}
                   value={relationOf(p)}
                   onChange={(e) => update(i, "relation", e.target.value)}
                   title="Relation to the person named here"
                 >
+                  <option value="" disabled={!!relationOf(p)}>Relation…</option>
                   {RELATIONS.map((r) => (
                     <option key={r.value} value={r.value}>
                       {r.label}
@@ -156,21 +173,20 @@ function LandParcelEditor({ parcels, onChange }) {
             )}
             
             <div className="mb-3">
-              <label className={labelCls}>Total Area</label>
+              <label className={labelCls}>Total Purchase Area</label>
               <AreaInput
                 value={parcel.area}
                 unit={parcel.areaUnit}
                 placeholder="e.g. 10"
-                onValueChange={(v) => updateParcel(i, "area", v)}
-                onUnitChange={(u) => updateParcel(i, "areaUnit", u)}
+                onChange={(patch) => onChange(parcels.map((p, idx) => (idx === i ? { ...p, ...patch } : p)))}
               />
             </div>
             <div className="grid grid-cols-2 gap-3 mb-4">
               <div>
-                <label className={labelCls}>Mouja</label>
+                <label className={labelCls}>Mouza</label>
                 <input
                   className={inputCls}
-                  placeholder="Mouja Name"
+                  placeholder="Mouza Name"
                   value={parcel.mouja}
                   onChange={(e) => updateParcel(i, "mouja", e.target.value)}
                 />
@@ -187,45 +203,67 @@ function LandParcelEditor({ parcels, onChange }) {
             </div>
 
             <div className="mb-4">
-              <label className={labelCls}>Khatiya Numbers</label>
-              <div className="flex flex-wrap gap-2">
-                {parcel.khatiyas.map((k, ki) => (
-                  <div key={ki} className="flex items-center gap-1">
-                    <input
-                      className={`${inputCls} w-28`}
-                      placeholder="Khatiya"
-                      value={k.number}
-                      onChange={(e) =>
-                        updateKhatiyas(
-                          i,
-                          parcel.khatiyas.map((kk, idx) =>
-                            idx === ki ? { ...kk, number: e.target.value } : kk
-                          )
-                        )
-                      }
-                    />
-                    <button
-                      type="button"
-                      className={removeCls}
-                      disabled={parcel.khatiyas.length <= 1}
-                      onClick={() =>
-                        updateKhatiyas(i, parcel.khatiyas.filter((_, idx) => idx !== ki))
-                      }
-                    >
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                        <path d="M18 6L6 18M6 6l12 12" />
-                      </svg>
-                    </button>
-                  </div>
-                ))}
-                <button
-                  type="button"
-                  className="px-2 py-1.5 text-xs text-verdigris border border-verdigris/30 hover:bg-verdigris/10 rounded-md transition-colors"
-                  onClick={() => updateKhatiyas(i, [...parcel.khatiyas, blankKhatiya()])}
-                >
-                  + Add
-                </button>
+              <label className={labelCls}>Khatians (RS / LR)</label>
+              <div className="space-y-2">
+                {parcel.khatiyas.map((k, ki) => {
+                  const updateKhatiya = (patch) =>
+                    updateKhatiyas(i, parcel.khatiyas.map((kk, idx) => (idx === ki ? { ...kk, ...patch } : kk)));
+                  return (
+                    <div key={ki} className="flex gap-2 items-start group/khatiya">
+                      <div className="flex-1 min-w-0 grid grid-cols-2 gap-2">
+                        <input
+                          className={`min-w-0 ${inputCls}`}
+                          placeholder="RS Khatian"
+                          value={k.rs || ""}
+                          onChange={(e) => updateKhatiya({ rs: e.target.value })}
+                        />
+                        <input
+                          className={`min-w-0 ${inputCls}`}
+                          placeholder="LR Khatian"
+                          value={k.lr || ""}
+                          onChange={(e) => updateKhatiya({ lr: e.target.value })}
+                        />
+                        {/* Saved before khatians were split into RS/LR. */}
+                        {k.number && (
+                          <div className="col-span-2 text-xs text-ink-muted">
+                            Saved earlier as <span className="font-mono text-ink">{k.number}</span>. This is:
+                            {[["rs", "RS"], ["lr", "LR"]].map(([key, name]) => (
+                              <button
+                                key={key}
+                                type="button"
+                                disabled={!!k[key]}
+                                title={k[key] ? `${name} is already filled in` : undefined}
+                                className="ml-2 text-verdigris hover:underline disabled:opacity-40 disabled:no-underline disabled:cursor-not-allowed"
+                                onClick={() => updateKhatiya({ [key]: k.number, number: "" })}
+                              >
+                                {name}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        className={`mt-1 ${removeCls} opacity-0 group-hover/khatiya:opacity-100 focus:opacity-100`}
+                        disabled={parcel.khatiyas.length <= 1}
+                        onClick={() => updateKhatiyas(i, parcel.khatiyas.filter((_, idx) => idx !== ki))}
+                        title="Remove khatian"
+                      >
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                          <path d="M18 6L6 18M6 6l12 12" />
+                        </svg>
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
+              <button
+                type="button"
+                className={addLinkCls}
+                onClick={() => updateKhatiyas(i, [...parcel.khatiyas, blankKhatiya()])}
+              >
+                + Add Khatian
+              </button>
             </div>
 
             <div>
@@ -265,16 +303,10 @@ function LandParcelEditor({ parcels, onChange }) {
                       value={pl.area}
                       unit={pl.areaUnit}
                       placeholder="Plot Area"
-                      onValueChange={(v) =>
+                      onChange={(patch) =>
                         updatePlots(
                           i,
-                          parcel.plots.map((pp, idx) => (idx === pi ? { ...pp, area: v } : pp))
-                        )
-                      }
-                      onUnitChange={(u) =>
-                        updatePlots(
-                          i,
-                          parcel.plots.map((pp, idx) => (idx === pi ? { ...pp, areaUnit: u } : pp))
+                          parcel.plots.map((pp, idx) => (idx === pi ? { ...pp, ...patch } : pp))
                         )
                       }
                     />
@@ -291,6 +323,10 @@ function LandParcelEditor({ parcels, onChange }) {
                     </button>
                   </div>
                 ))}
+              </div>
+              <div className="mt-2 flex items-baseline justify-between gap-3 text-xs">
+                <span className="font-medium text-ink-muted uppercase tracking-wider">Total Plot Area</span>
+                <span className="font-mono text-verdigris text-right">{plotAreaTotal(parcel.plots) || "0"}</span>
               </div>
               <button
                 type="button"

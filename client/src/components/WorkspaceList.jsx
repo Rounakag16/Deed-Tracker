@@ -16,6 +16,7 @@ export default function WorkspaceList({ onOpen, accountMenu = null }) {
 
   const load = () => {
     setLoading(true);
+    setError("");
     api
       .listWorkspaces(page, PAGE_SIZE)
       .then((res) => {
@@ -45,7 +46,12 @@ export default function WorkspaceList({ onOpen, accountMenu = null }) {
 
   const handleDelete = async (id) => {
     if (!(await customConfirm("Delete this workspace and every deed/relationship in it?"))) return;
-    await api.deleteWorkspace(id);
+    try {
+      await api.deleteWorkspace(id);
+    } catch (e) {
+      setError(e.message);
+      return;
+    }
     // If that was the last workspace on this page (and not page 1), step back
     // a page instead of showing an empty page.
     if (workspaces.length === 1 && page > 1) setPage((p) => p - 1);

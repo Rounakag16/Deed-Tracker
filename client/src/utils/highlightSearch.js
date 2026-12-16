@@ -18,10 +18,11 @@ export const SEARCHABLE_FIELDS = [
   { value: "deedNo",          label: "Deed No." },
   { value: "purchaser",       label: "Purchaser (To)" },
   { value: "seller",          label: "Seller (From)" },
-  { value: "purchaserFather", label: "Purchaser Relative (F/O, M/O, W/O, H/O)" },
-  { value: "sellerFather",    label: "Seller Relative (F/O, M/O, W/O, H/O)" },
-  { value: "mouja",           label: "Mouja" },
-  { value: "khatiyaNo",       label: "Khatiya No." },
+  { value: "purchaserFather", label: "Purchaser Relative (S/O, D/O, W/O, Heir of)" },
+  { value: "sellerFather",    label: "Seller Relative (S/O, D/O, W/O, Heir of)" },
+  { value: "mouja",           label: "Mouza" },
+  { value: "khatiyaNoRS",     label: "Khatian No. (RS)" },
+  { value: "khatiyaNoLR",     label: "Khatian No. (LR)" },
   { value: "area",            label: "Area" },
   { value: "volumeNo",        label: "Volume No." },
   { value: "pageNo",          label: "Page No." },
@@ -117,11 +118,17 @@ export function matchesDeed(deed, field, value, exact = false) {
       );
       break;
     case "mouja":
-      (deed.landParcels || []).forEach((lp) => check(lp.mouja, "Mouja", "mouja"));
+      (deed.landParcels || []).forEach((lp) => check(lp.mouja, "Mouza", "mouja"));
       break;
-    case "khatiyaNo":
+    case "khatiyaNoRS":
+    case "khatiyaNoLR":
       (deed.landParcels || []).forEach((lp) =>
-        (lp.khatiyas || []).forEach((k) => check(k.number, "Khatiya No.", "khatiyaNo"))
+        (lp.khatiyas || []).forEach((k) => {
+          if (field === "khatiyaNoRS") check(k.rs, "Khatian No. (RS)", "khatiyaNoRS");
+          else check(k.lr, "Khatian No. (LR)", "khatiyaNoLR");
+          // Saved before the RS/LR split, so it could be either.
+          check(k.number, "Khatian No.", "khatiyaNo");
+        })
       );
       break;
     case "area":
@@ -157,10 +164,14 @@ export function matchesDeed(deed, field, value, exact = false) {
         check(s.fatherName, "Seller Relative", "sellerFather");
       });
       (deed.landParcels || []).forEach((lp) => {
-        check(lp.mouja, "Mouja", "mouja");
+        check(lp.mouja, "Mouza", "mouja");
         check(lp.sheetNo, "Sheet No.", "sheetNo");
         check(lp.area, "Area", "area");
-        (lp.khatiyas || []).forEach((k) => check(k.number, "Khatiya No.", "khatiyaNo"));
+        (lp.khatiyas || []).forEach((k) => {
+          check(k.rs, "Khatian No. (RS)", "khatiyaNoRS");
+          check(k.lr, "Khatian No. (LR)", "khatiyaNoLR");
+          check(k.number, "Khatian No.", "khatiyaNo");
+        });
         (lp.plots || []).forEach((p) => {
           check(p.rs, "Plot No. (RS)", "plotNoRS");
           check(p.lr, "Plot No. (LR)", "plotNoLR");

@@ -8,7 +8,8 @@ import { computeLayers, computePositions } from "../layout";
 import { customConfirm } from "../utils/confirm";
 import { deedLabel } from "../utils/deedLabel";
 import { printDeed, printWorkspace } from "../utils/print";
-import { AREA_UNITS, deedAreaErrors, formatArea, needsUnit } from "../utils/units";
+import { shortRemark } from "../utils/remark";
+import { deedAreaErrors } from "../utils/units";
 
 let tempIdCounter = 0;
 const nextTempId = () => `draft_${++tempIdCounter}`;
@@ -21,6 +22,7 @@ const WIRE_SAVED = "#a9723a"; // brass-soft
 const WIRE_PENDING = "#c98a3b"; // brass
 const WIRE_LIVE_DRAG = "#4f9a8c"; // verdigris
 const WIRE_LABEL = "#8d94a3"; // ink-muted
+const WIRE_LABEL_HALO = "#12151a"; // canvas - keeps the wire from striking through the text
 
 // Must match DeedCard.jsx's card width exactly - see the comment there.
 const NODE_W = 420;
@@ -33,12 +35,36 @@ const MIN_ZOOM = 0.4;
 const MAX_ZOOM = 1.5;
 const ZOOM_STEP = 0.1;
 
-export default function Canvas({ workspace, onView }) {
+// Would adding source -> target close a cycle? True if source is already
+// reachable from target by following edges forward. The server rejects
+// these too; checking here gives instant feedback instead of a failed Save.
+function wouldCreateCycle(edges, sourceKey, targetKey) {
+  const out = new Map();
+  edges.forEach((e) => {
+    if (!out.has(e.sourceKey)) out.set(e.sourceKey, []);
+    out.get(e.sourceKey).push(e.targetKey);
+  });
+  const seen = new Set([targetKey]);
+  const stack = [targetKey];
+  while (stack.length) {
+    const node = stack.pop();
+    if (node === sourceKey) return true;
+    for (const next of out.get(node) || []) {
+      if (!seen.has(next)) {
+        seen.add(next);
+        stack.push(next);
+      }
+    }
+  }
+  return false;
+}
+
+export default function Canvas({ workspace, onView, onUnsavedChange }) {
   const [savedDeeds, setSavedDeeds] = useState([]);
   const [savedRelationships, setSavedRelationships] = useState([]);
   const [draftDeeds, setDraftDeeds] = useState([]); // { _tempId, ...deedFields }
-  const [pendingEdges, setPendingEdges] = useState([]); // { sourceKey, targetKey, areaTransferred, areaTransferredUnit, note }
-  const [edgeDraft, setEdgeDraft] = useState(null); // { sourceKey, targetKey } awaiting area/note confirm
+  const [pendingEdges, setPendingEdges] = useState([]); // { sourceKey, targetKey, remark }
+  const [edgeDraft, setEdgeDraft] = useState(null); // { sourceKey, targetKey } awaiting remark/confirm
   const [isDragging, setIsDragging] = useState(false);
   const [dragPos, setDragPos] = useState(null);
   const [isCardDragging, setIsCardDragging] = useState(false);
@@ -56,6 +82,10 @@ export default function Canvas({ workspace, onView }) {
 
   const draggingSourceRef = useRef(null);
   const cardDragRef = useRef(null);
+  const liveDragPosRef = useRef(null);
+  // Always-current handlers for window-level listeners registered once per
+  // gesture/mount (avoids stale closures - e.g. Ctrl+S saving old drafts).
+  const latestRef = useRef({});
   const panRef = useRef(null);
   const contentRef = useRef(null);
   const scrollRef = useRef(null);
@@ -65,11 +95,29 @@ export default function Canvas({ workspace, onView }) {
   const bottomDotRefs = useRef(new Map());
   const [cardHeights, setCardHeights] = useState(new Map());
 
-  const load = () => {
-    api.listDeeds(workspace._id).then(setSavedDeeds);
-    api.listRelationships(workspace._id).then(setSavedRelationships);
+  const [loading, setLoading] = useState(true);
+  const errorTimerRef = useRef(null);
+  // Transient error banner (auto-dismisses) for small, non-blocking problems.
+  const flashError = (message) => {
+    setError(message);
+    clearTimeout(errorTimerRef.current);
+    errorTimerRef.current = setTimeout(() => setError(""), 4000);
   };
-  useEffect(load, [workspace._id]);
+  useEffect(() => () => clearTimeout(errorTimerRef.current), []);
+
+  const load = useCallback(() => {
+    return Promise.all([api.listDeeds(workspace._id), api.listRelationships(workspace._id)])
+      .then(([deeds, rels]) => {
+        setSavedDeeds(deeds);
+        setSavedRelationships(rels);
+      })
+      .catch((e) => setError(`Could not load this workspace: ${e.message}`))
+      .finally(() => setLoading(false));
+  }, [workspace._id]);
+  useEffect(() => {
+    setLoading(true);
+    load();
+  }, [load]);
 
   const keyFor = (deed) => (deed._id ? deed._id : deed._tempId);
   const allCards = useMemo(() => [...savedDeeds, ...draftDeeds], [savedDeeds, draftDeeds]);
@@ -134,9 +182,7 @@ export default function Canvas({ workspace, onView }) {
       ...savedRelationships.map((r) => ({
         sourceKey: String(r.sourceDeedId),
         targetKey: String(r.targetDeedId),
-        areaTransferred: r.areaTransferred,
-        areaTransferredUnit: r.areaTransferredUnit,
-        note: r.note,
+        remark: r.remark,
         _id: r._id,
         saved: true,
       })),
@@ -336,10 +382,11 @@ export default function Canvas({ workspace, onView }) {
             (edge.sourceKey === targetKey && edge.targetKey === sourceKey)
         );
         if (alreadyLinked) {
-          setError("These two deeds are already linked.");
-          setTimeout(() => setError(""), 3000);
+          flashError("These two deeds are already linked.");
+        } else if (wouldCreateCycle(graphEdges, sourceKey, targetKey)) {
+          flashError("That link would make a deed derive from itself through an earlier chain.");
         } else {
-          setEdgeDraft({ sourceKey, targetKey, areaTransferred: "", areaTransferredUnit: "", note: "" });
+          setEdgeDraft({ sourceKey, targetKey, remark: "" });
         }
       }
     };
@@ -352,12 +399,18 @@ export default function Canvas({ workspace, onView }) {
   }, [isDragging]);
 
   const commitCardPosition = (key, pos) => {
-    const draft = draftDeeds.find((d) => d._tempId === key);
-    if (draft) {
-      updateDraft(key, { ...draft, position: pos });
+    if (String(key).startsWith("draft_")) {
+      setDraftDeeds((prev) => prev.map((d) => (d._tempId === key ? { ...d, position: pos } : d)));
       return;
     }
-    api.updateDeed(workspace._id, key, { position: pos }).then(load);
+    // Optimistic: move the card now so it doesn't snap back to its old spot
+    // while the request is in flight; roll back if the save fails.
+    const previous = savedDeeds.find((d) => d._id === key)?.position ?? null;
+    setSavedDeeds((prev) => prev.map((d) => (d._id === key ? { ...d, position: pos } : d)));
+    api.updateDeed(workspace._id, key, { position: pos }).catch((e) => {
+      setSavedDeeds((prev) => prev.map((d) => (d._id === key ? { ...d, position: previous } : d)));
+      flashError(`Could not save the card position: ${e.message}`);
+    });
   };
 
   // Drag-to-move: mousedown anywhere on a card except its buttons/inputs/dots
@@ -393,19 +446,23 @@ export default function Canvas({ workspace, onView }) {
       const dy = e.clientY - d.startMouseY;
       if (Math.hypot(dx, dy) < 3) return; // ignore tiny jitter from a plain click
       d.moved = true;
-      setLiveDragPos({ key: d.key, x: Math.max(0, d.startX + dx), y: Math.max(0, d.startY + dy) });
+      const next = { key: d.key, x: Math.max(0, d.startX + dx), y: Math.max(0, d.startY + dy) };
+      liveDragPosRef.current = next;
+      setLiveDragPos(next);
     };
     const handleUp = () => {
       const d = cardDragRef.current;
       cardDragRef.current = null;
       setIsCardDragging(false);
       if (d && !d.moved) {
-        trySelect(d.key); // plain click - open the sidebar, don't touch position
+        latestRef.current.trySelect(d.key); // plain click - open the sidebar, don't touch position
       }
-      setLiveDragPos((current) => {
-        if (current) commitCardPosition(current.key, { x: current.x, y: current.y });
-        return null;
-      });
+      // Read the final position from the ref and commit it here - not inside
+      // a setState updater, which React may run twice (double PUT).
+      const final = liveDragPosRef.current;
+      liveDragPosRef.current = null;
+      setLiveDragPos(null);
+      if (final && d?.moved) latestRef.current.commitCardPosition(final.key, { x: final.x, y: final.y });
     };
     window.addEventListener("mousemove", handleMove);
     window.addEventListener("mouseup", handleUp);
@@ -570,7 +627,10 @@ export default function Canvas({ workspace, onView }) {
     if (!(await customConfirm("Snap every deed back to the auto-arranged layout?"))) return;
     setDraftDeeds((prev) => prev.map((d) => ({ ...d, position: null })));
     const placed = savedDeeds.filter((d) => d.position);
-    await Promise.all(placed.map((d) => api.updateDeed(workspace._id, d._id, { position: null })));
+    const results = await Promise.allSettled(
+      placed.map((d) => api.updateDeed(workspace._id, d._id, { position: null }))
+    );
+    if (results.some((r) => r.status === "rejected")) flashError("Some cards could not be reset.");
     load();
   };
 
@@ -600,7 +660,7 @@ export default function Canvas({ workspace, onView }) {
     };
     
     setDraftDeeds((prev) => [...prev, childDeed]);
-    setPendingEdges((prev) => [...prev, { sourceKey: parentKey, targetKey: tempId, areaTransferred: "", areaTransferredUnit: "", note: "" }]);
+    setPendingEdges((prev) => [...prev, { sourceKey: parentKey, targetKey: tempId, remark: "" }]);
     
     setSidebarDirty(false);
     setSelectedKey(tempId);
@@ -623,7 +683,14 @@ export default function Canvas({ workspace, onView }) {
   // sidebar) know whether to close themselves - confirm() can be canceled.
   const deleteSavedDeed = async (id) => {
     if (!(await customConfirm("Delete this deed and every relationship touching it?"))) return false;
-    await api.deleteDeed(workspace._id, id);
+    try {
+      await api.deleteDeed(workspace._id, id);
+    } catch (e) {
+      flashError(`Could not delete the deed: ${e.message}`);
+      return false;
+    }
+    // Links queued to/from the deleted deed can no longer be saved.
+    setPendingEdges((prev) => prev.filter((e) => e.sourceKey !== id && e.targetKey !== id));
     load();
     if (selectedKey === id) {
       setSelectedKey(null);
@@ -640,8 +707,7 @@ export default function Canvas({ workspace, onView }) {
         (edge.sourceKey === edgeDraft.targetKey && edge.targetKey === edgeDraft.sourceKey)
     );
     if (dup) {
-      setError("These two deeds are already linked.");
-      setTimeout(() => setError(""), 3000);
+      flashError("These two deeds are already linked.");
       setEdgeDraft(null);
       return;
     }
@@ -656,15 +722,23 @@ export default function Canvas({ workspace, onView }) {
 
   const deleteSavedRelationship = async (id) => {
     if (!(await customConfirm("Remove this link?"))) return;
-    await api.deleteRelationship(workspace._id, id);
-    setSelectedEdge(null);
-    load();
+    try {
+      await api.deleteRelationship(workspace._id, id);
+      setSelectedEdge(null);
+      load();
+    } catch (e) {
+      flashError(`Could not remove the link: ${e.message}`);
+    }
   };
 
   const updateSavedRelationship = async (id, data) => {
-    await api.updateRelationship(workspace._id, id, data);
-    setSelectedEdge(null);
-    load();
+    try {
+      const updated = await api.updateRelationship(workspace._id, id, data);
+      setSavedRelationships((prev) => prev.map((r) => (r._id === id ? updated : r)));
+      setSelectedEdge(null);
+    } catch (e) {
+      flashError(`Could not update the link: ${e.message}`);
+    }
   };
 
   const updatePendingEdge = (idx, data) => {
@@ -684,55 +758,60 @@ export default function Canvas({ workspace, onView }) {
       ...edge,
       popX: x,
       popY: y,
-      editArea: edge.areaTransferred || "",
-      editAreaUnit: edge.areaTransferredUnit || "",
-      editNote: edge.note || "",
+      editRemark: edge.remark || "",
     });
   };
 
   const handleSaveAll = async () => {
-    const unitErrors = [
-      ...draftDeeds.flatMap(deedAreaErrors),
-      ...pendingEdges
-        .filter((e) => needsUnit(e.areaTransferred, e.areaTransferredUnit))
-        .map((e) => `Link ${labelForKey(e.sourceKey)} → ${labelForKey(e.targetKey)}: select a unit for the area transferred`),
-    ];
+    const unitErrors = draftDeeds.flatMap(deedAreaErrors);
     if (unitErrors.length) {
       setError(unitErrors.join(" · "));
       return;
     }
     setSaving(true);
     setError("");
+    // Two steps: create deeds, then links. If step 2 fails, step 1 must not
+    // be repeated on the next Save (that used to create duplicate deeds), so
+    // as soon as the deeds exist they move out of the draft list and every
+    // queued link is re-pointed from the temp id to the real id.
+    let edgesToSave = pendingEdges;
+    let deedsSaved = false;
     try {
-      const idMap = {};
       if (draftDeeds.length > 0) {
         const toCreate = draftDeeds.map(({ _tempId, ...fields }) => fields);
         const created = await api.createDeeds(workspace._id, toCreate);
+        const idMap = {};
         draftDeeds.forEach((d, i) => {
           idMap[d._tempId] = created[i]._id;
         });
+        edgesToSave = pendingEdges.map((e) => ({
+          ...e,
+          sourceKey: idMap[e.sourceKey] || e.sourceKey,
+          targetKey: idMap[e.targetKey] || e.targetKey,
+        }));
+        deedsSaved = true;
+        setSavedDeeds((prev) => [...prev, ...created]);
+        setDraftDeeds([]);
+        setPendingEdges(edgesToSave);
+        // Keep the sidebar on the same deed under its new real id.
+        if (selectedKey && idMap[selectedKey]) setSelectedKey(idMap[selectedKey]);
       }
-      if (pendingEdges.length > 0) {
-        const resolved = pendingEdges.map((e) => ({
-          sourceDeedId: idMap[e.sourceKey] || e.sourceKey,
-          targetDeedId: idMap[e.targetKey] || e.targetKey,
-          areaTransferred: e.areaTransferred,
-          areaTransferredUnit: e.areaTransferredUnit || "",
-          note: e.note,
+      if (edgesToSave.length > 0) {
+        const resolved = edgesToSave.map((e) => ({
+          sourceDeedId: e.sourceKey,
+          targetDeedId: e.targetKey,
+          remark: e.remark,
         }));
         await api.createRelationships(workspace._id, resolved);
+        setPendingEdges([]);
       }
-      // If the selected card was a draft, its temp ID no longer exists after
-      // save — clear it so the sidebar doesn't go blank looking for a stale key.
-      if (selectedKey && selectedKey.startsWith("draft_")) {
-        setSelectedKey(null);
-        setSidebarDirty(false);
-      }
-      setDraftDeeds([]);
-      setPendingEdges([]);
       load();
     } catch (e) {
-      setError(e.message);
+      setError(
+        deedsSaved
+          ? `The new deeds were saved, but their links were not: ${e.message}. Fix the problem and press Save again.`
+          : e.message
+      );
     } finally {
       setSaving(false);
     }
@@ -751,17 +830,39 @@ export default function Canvas({ workspace, onView }) {
       }
       if ((e.ctrlKey || e.metaKey) && e.key === "s") {
         e.preventDefault();
-        if (hasUnsaved) handleSaveAll();
+        const latest = latestRef.current;
+        if (latest.hasUnsaved && !latest.saving) latest.handleSaveAll();
       }
       if (e.key === "Escape") {
         if (quickFindOpen) { setQuickFindOpen(false); setQuickFindQuery(""); }
         else if (selectedEdge) setSelectedEdge(null);
-        else if (selectedKey) trySelect(null);
+        else if (selectedKey) latestRef.current.trySelect(null);
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [quickFindOpen, selectedEdge, selectedKey, hasUnsaved]);
+  }, [quickFindOpen, selectedEdge, selectedKey]);
+
+  // Refresh the always-current handler bag every render.
+  latestRef.current = { handleSaveAll, trySelect, commitCardPosition, hasUnsaved, saving };
+
+  // Tell the app shell about unsaved work (it guards tab/workspace switches)
+  // and warn before the browser tab is closed or reloaded with it pending.
+  const anyUnsaved = hasUnsaved || sidebarDirty;
+  useEffect(() => {
+    onUnsavedChange?.(anyUnsaved);
+  }, [anyUnsaved, onUnsavedChange]);
+  useEffect(() => () => onUnsavedChange?.(false), [onUnsavedChange]);
+  useEffect(() => {
+    if (!anyUnsaved) return;
+    const warn = (e) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [anyUnsaved]);
+
 
   return (
     <div className="h-full flex flex-col bg-canvas text-ink">
@@ -885,31 +986,18 @@ export default function Canvas({ workspace, onView }) {
                 <span className="text-ink-muted mx-2">→</span>
                 <strong className="font-semibold">{labelForKey(edgeDraft.targetKey)}</strong>
               </p>
-              <div className="flex gap-3 mb-4">
-                <input
-                  className="flex-1 border border-border-strong bg-canvas hover:bg-surface/50 text-ink placeholder:text-ink-faint rounded-md px-3 py-2 focus:outline-none focus:border-verdigris focus:ring-1 focus:ring-verdigris focus:bg-canvas transition-all duration-300 shadow-sm"
-                  placeholder="Area transferred (optional)"
-                  value={edgeDraft.areaTransferred}
-                  onChange={(e) => setEdgeDraft({ ...edgeDraft, areaTransferred: e.target.value })}
-                />
-                <UnitSelect
-                  value={edgeDraft.areaTransferredUnit}
-                  missing={needsUnit(edgeDraft.areaTransferred, edgeDraft.areaTransferredUnit)}
-                  onChange={(u) => setEdgeDraft({ ...edgeDraft, areaTransferredUnit: u })}
-                />
-                <input
-                  className="flex-1 border border-border-strong bg-canvas hover:bg-surface/50 text-ink placeholder:text-ink-faint rounded-md px-3 py-2 focus:outline-none focus:border-verdigris focus:ring-1 focus:ring-verdigris focus:bg-canvas transition-all duration-300 shadow-sm"
-                  placeholder="Note (optional)"
-                  value={edgeDraft.note}
-                  onChange={(e) => setEdgeDraft({ ...edgeDraft, note: e.target.value })}
-                />
-              </div>
+              <textarea
+                className="block w-full mb-4 border border-border-strong bg-canvas hover:bg-surface/50 text-ink placeholder:text-ink-faint rounded-md px-3 py-2 focus:outline-none focus:border-verdigris focus:ring-1 focus:ring-verdigris focus:bg-canvas transition-all duration-300 shadow-sm"
+                rows={2}
+                placeholder="Remark (optional)"
+                aria-label="Remark"
+                value={edgeDraft.remark}
+                onChange={(e) => setEdgeDraft({ ...edgeDraft, remark: e.target.value })}
+              />
               <div className="flex gap-2">
                 <button
                   onClick={confirmEdgeDraft}
-                  disabled={needsUnit(edgeDraft.areaTransferred, edgeDraft.areaTransferredUnit)}
-                  title={needsUnit(edgeDraft.areaTransferred, edgeDraft.areaTransferredUnit) ? "Select a unit for the area first" : undefined}
-                  className="bg-verdigris hover:bg-verdigris/90 text-canvas font-medium px-4 py-2 rounded-md transition-all duration-300 active:scale-95 shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="bg-verdigris hover:bg-verdigris/90 text-canvas font-medium px-4 py-2 rounded-md transition-all duration-300 active:scale-95 shadow-sm"
                 >
                   Add this link
                 </button>
@@ -923,7 +1011,9 @@ export default function Canvas({ workspace, onView }) {
       )}
 
       <div className="flex-1 min-h-0 flex overflow-hidden relative">
-        {allCards.length === 0 ? (
+        {loading ? (
+          <div className="flex-1 flex items-center justify-center text-ink-faint text-sm">Loading deeds…</div>
+        ) : allCards.length === 0 ? (
           <div className="flex-1 flex flex-col items-center justify-center bg-canvas">
             <div className="bg-surface border border-border-strong rounded-2xl p-8 text-center max-w-sm shadow-xl animate-fade-in-up">
               <div className="w-16 h-16 bg-surface-raised border border-border rounded-xl flex items-center justify-center mx-auto mb-4 animate-zoom-in">
@@ -1055,16 +1145,20 @@ export default function Canvas({ workspace, onView }) {
                         style={{ pointerEvents: "stroke", cursor: "pointer" }}
                         onClick={(ev) => handleEdgeClick(e, ev)}
                       />
-                      {e.areaTransferred && (
+                      {e.remark && (
                         <text
                           x={(x1 + x2) / 2}
                           y={midY - 4}
                           fontSize="10"
                           fill={WIRE_LABEL}
+                          stroke={WIRE_LABEL_HALO}
+                          strokeWidth="5"
+                          strokeLinejoin="round"
+                          paintOrder="stroke"
                           textAnchor="middle"
                           style={{ pointerEvents: "none" }}
                         >
-                          {formatArea(e.areaTransferred, e.areaTransferredUnit)}
+                          {shortRemark(e.remark)}
                         </text>
                       )}
                     </g>
@@ -1169,38 +1263,19 @@ export default function Canvas({ workspace, onView }) {
                       {" → "}
                       <span className="text-ink font-medium">{labelForKey(selectedEdge.targetKey)}</span>
                     </p>
-                    <div className="space-y-2 mb-3">
-                      <div className="flex gap-2">
-                        <input
-                          className="flex-1 min-w-0 border border-border-strong bg-canvas text-ink placeholder:text-ink-faint rounded px-2.5 py-1.5 text-sm focus:outline-none focus:border-brass"
-                          placeholder="Area transferred"
-                          value={selectedEdge.editArea}
-                          onChange={(ev) => setSelectedEdge({ ...selectedEdge, editArea: ev.target.value })}
-                        />
-                        <UnitSelect
-                          value={selectedEdge.editAreaUnit}
-                          missing={needsUnit(selectedEdge.editArea, selectedEdge.editAreaUnit)}
-                          onChange={(u) => setSelectedEdge({ ...selectedEdge, editAreaUnit: u })}
-                        />
-                      </div>
-                      <input
-                        className="w-full border border-border-strong bg-canvas text-ink placeholder:text-ink-faint rounded px-2.5 py-1.5 text-sm focus:outline-none focus:border-brass"
-                        placeholder="Note"
-                        value={selectedEdge.editNote}
-                        onChange={(ev) => setSelectedEdge({ ...selectedEdge, editNote: ev.target.value })}
-                      />
-                    </div>
+                    <textarea
+                      className="block w-full mb-3 border border-border-strong bg-canvas text-ink placeholder:text-ink-faint rounded px-2.5 py-1.5 text-sm focus:outline-none focus:border-brass"
+                      rows={3}
+                      placeholder="Remark"
+                      aria-label="Remark"
+                      value={selectedEdge.editRemark}
+                      onChange={(ev) => setSelectedEdge({ ...selectedEdge, editRemark: ev.target.value })}
+                    />
                     <div className="flex items-center gap-2">
                       <button
-                        className="bg-verdigris text-canvas font-medium text-xs px-3 py-1.5 rounded hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed"
-                        disabled={needsUnit(selectedEdge.editArea, selectedEdge.editAreaUnit)}
-                        title={needsUnit(selectedEdge.editArea, selectedEdge.editAreaUnit) ? "Select a unit for the area first" : undefined}
+                        className="bg-verdigris text-canvas font-medium text-xs px-3 py-1.5 rounded hover:opacity-90"
                         onClick={() => {
-                          const data = {
-                            areaTransferred: selectedEdge.editArea,
-                            areaTransferredUnit: selectedEdge.editArea.trim() ? selectedEdge.editAreaUnit : "",
-                            note: selectedEdge.editNote,
-                          };
+                          const data = { remark: selectedEdge.editRemark.trim() };
                           if (selectedEdge.saved) {
                             updateSavedRelationship(selectedEdge._id, data);
                           } else {
@@ -1250,8 +1325,8 @@ export default function Canvas({ workspace, onView }) {
                   !isDraft
                     ? async (next) => {
                         const { _id, __v, createdAt, updatedAt, workspaceId, ...fields } = next;
-                        await api.updateDeed(workspace._id, selectedDeed._id, fields);
-                        load();
+                        const updated = await api.updateDeed(workspace._id, selectedDeed._id, fields);
+                        setSavedDeeds((prev) => prev.map((d) => (d._id === updated._id ? updated : d)));
                       }
                     : undefined
                 }
@@ -1278,29 +1353,5 @@ export default function Canvas({ workspace, onView }) {
         />
       </div>
     </div>
-  );
-}
-
-// Mandatory unit picker for a link's "area transferred". No default unit -
-// the user has to pick one whenever an area is entered (see utils/units.js).
-function UnitSelect({ value, missing, onChange }) {
-  return (
-    <select
-      value={value || ""}
-      onChange={(e) => onChange(e.target.value)}
-      title={missing ? "Select a unit for this area" : "Area unit"}
-      className={`shrink-0 w-[100px] border bg-canvas rounded-md px-2 py-1.5 text-xs focus:outline-none focus:ring-1 ${
-        missing
-          ? "border-brick text-brick focus:ring-brick"
-          : "border-border-strong text-ink focus:border-verdigris focus:ring-verdigris"
-      }`}
-    >
-      <option value="" disabled={!!value}>Unit…</option>
-      {AREA_UNITS.map((u) => (
-        <option key={u} value={u}>
-          {u}
-        </option>
-      ))}
-    </select>
   );
 }

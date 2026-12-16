@@ -26,8 +26,6 @@ export default function PrintPosterModal({
       relationships.map((r) => ({
         sourceKey: String(r.sourceDeedId),
         targetKey: String(r.targetDeedId),
-        areaTransferred: r.areaTransferred,
-        areaTransferredUnit: r.areaTransferredUnit,
         _id: r._id,
       })),
     [relationships]
@@ -47,8 +45,9 @@ export default function PrintPosterModal({
 
   const getPos = (d) => {
     const key = String(d._id);
-    if (customPositions?.get(key)) return customPositions.get(key);
+    // A manually placed card prints where the user put it.
     if (d.position) return d.position;
+    if (customPositions?.get(key)) return customPositions.get(key);
     return fallbackPositions.positions.get(key) || { x: 50, y: 50 };
   };
 

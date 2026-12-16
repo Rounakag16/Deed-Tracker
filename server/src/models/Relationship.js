@@ -1,5 +1,6 @@
 const mongoose = require("mongoose");
 const { AREA_UNITS } = require("../utils/units");
+const { remarkOf } = require("../utils/linkRemark");
 
 // Directed edge: targetDeed "derives from" sourceDeed.
 // A deed can appear as sourceDeedId on many edges (diverges into several
@@ -26,11 +27,21 @@ const relationshipSchema = new mongoose.Schema(
       required: true,
       index: true,
     },
+    // The API exposes a single `remark` (see toJSON below), stored in `note`.
+    // The two area fields only hold values on links saved by older versions.
     areaTransferred: { type: String, default: "" },
     areaTransferredUnit: { type: String, enum: ["", ...AREA_UNITS], default: "" },
     note: { type: String, default: "" },
   },
-  { timestamps: true }
+  {
+    timestamps: true,
+    toJSON: {
+      transform: (doc, { areaTransferred, areaTransferredUnit, note, ...rest }) => ({
+        ...rest,
+        remark: remarkOf(doc),
+      }),
+    },
+  }
 );
 
 relationshipSchema.index(

@@ -55,12 +55,15 @@ app.use("/api", requireAppHeader);
 app.use("/api/auth", authRouter);
 app.get("/api/health", (req, res) => res.json({ ok: true }));
 
-// Everything else requires a signed-in, authorised user.
-app.use("/api/workspaces", requireAuth, workspacesRouter);
-app.use("/api/workspaces/:workspaceId/deeds", requireAuth, deedsRouter);
-app.use("/api/workspaces/:workspaceId/relationships", requireAuth, relationshipsRouter);
-app.use("/api/workspaces/:workspaceId/export", requireAuth, exportRouter);
-app.use("/api/search", requireAuth, searchRouter);
+// Everything else requires a signed-in, authorised user. Applied once here
+// rather than per-router: mounting it on each router made nested paths
+// (/api/workspaces/:id/deeds) run the session lookup twice per request.
+app.use("/api", requireAuth);
+app.use("/api/workspaces/:workspaceId/deeds", deedsRouter);
+app.use("/api/workspaces/:workspaceId/relationships", relationshipsRouter);
+app.use("/api/workspaces/:workspaceId/export", exportRouter);
+app.use("/api/workspaces", workspacesRouter);
+app.use("/api/search", searchRouter);
 app.use("/api", (req, res) => res.status(404).json({ error: "Not found" }));
 
 // Serve static frontend build from client/dist if present
@@ -89,8 +92,16 @@ app.use((err, req, res, next) => {
   if (err.code === 11000) {
     return res.status(409).json({ error: "That already exists (duplicate)" });
   }
+  if (err.type === "entity.parse.failed") {
+    return res.status(400).json({ error: "Malformed JSON body" });
+  }
+  if (err.type === "entity.too.large") {
+    return res.status(413).json({ error: "Request is too large" });
+  }
   console.error(err);
-  res.status(500).json({ error: err.message || "Internal server error" });
+  // Don't leak internal error text (DB host names, stack details) in production.
+  const message = process.env.NODE_ENV === "production" ? "Internal server error" : err.message;
+  res.status(500).json({ error: message || "Internal server error" });
 });
 
 const PORT = process.env.PORT || 4000;
@@ -98,7 +109,15 @@ const PORT = process.env.PORT || 4000;
 connectDB()
   .then(bootstrapAdmin)
   .then(() => {
-    app.listen(PORT, () => console.log(`Server listening on port ${PORT}`));
+    const server = app.listen(PORT, () => console.log(`Server listening on port ${PORT}`));
+    server.on("error", (err) => {
+      console.error(
+        err.code === "EADDRINUSE"
+          ? `Port ${PORT} is already in use. Stop the other process or set PORT in server/.env.`
+          : `Server failed to start: ${err.message}`
+      );
+      process.exit(1);
+    });
   })
   .catch((err) => {
     console.error("Failed to connect to MongoDB:", err.message);

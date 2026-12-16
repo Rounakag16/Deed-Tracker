@@ -5,7 +5,7 @@ import DeedSidebar from "./DeedSidebar";
 import PrintPosterModal from "./PrintPosterModal";
 import { computeLayers, computePositions } from "../layout";
 import { deedLabel } from "../utils/deedLabel";
-import { formatArea } from "../utils/units";
+import { shortRemark } from "../utils/remark";
 import { printDeed, printWorkspace } from "../utils/print";
 import {
   HIGHLIGHT_COLORS,
@@ -17,6 +17,7 @@ import {
 // Wire colors matching theme
 const WIRE_SAVED = "#a9723a"; // brass-soft
 const WIRE_LABEL = "#8d94a3"; // ink-muted
+const WIRE_LABEL_HALO = "#12151a"; // canvas - keeps the wire from striking through the text
 const WIRE_SELECTED = "#4f9a8c"; // verdigris
 
 const NODE_W = 420;
@@ -53,12 +54,17 @@ export default function SearchWorkspace({ workspace }) {
   const [cardHeights, setCardHeights] = useState(new Map());
 
   // Load deeds & relationships for the current workspace
-  const load = () => {
+  const [loadError, setLoadError] = useState("");
+  useEffect(() => {
     if (!workspace?._id) return;
-    api.listDeeds(workspace._id).then(setDeeds);
-    api.listRelationships(workspace._id).then(setRelationships);
-  };
-  useEffect(load, [workspace?._id]);
+    setLoadError("");
+    Promise.all([api.listDeeds(workspace._id), api.listRelationships(workspace._id)])
+      .then(([ds, rs]) => {
+        setDeeds(ds);
+        setRelationships(rs);
+      })
+      .catch((e) => setLoadError(`Could not load this workspace: ${e.message}`));
+  }, [workspace?._id]);
 
   const keyFor = (d) => String(d._id);
   const allCards = deeds;
@@ -112,8 +118,7 @@ export default function SearchWorkspace({ workspace }) {
       relationships.map((r) => ({
         sourceKey: String(r.sourceDeedId),
         targetKey: String(r.targetDeedId),
-        areaTransferred: r.areaTransferred,
-        areaTransferredUnit: r.areaTransferredUnit,
+        remark: r.remark,
         _id: r._id,
       })),
     [relationships]
@@ -485,6 +490,10 @@ export default function SearchWorkspace({ workspace }) {
           </div>
         </div>
 
+        {loadError && (
+          <div className="bg-brick/10 border border-brick/30 text-brick px-3 py-2 rounded-lg text-sm">{loadError}</div>
+        )}
+
         {/* Active Cumulative Highlight Chips Row */}
         {highlightLayers.length > 0 && (
           <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-border/70 text-xs">
@@ -618,17 +627,21 @@ export default function SearchWorkspace({ workspace }) {
                         strokeWidth="1.6"
                         markerEnd="url(#arrowhead-search)"
                       />
-                      {/* Area transferred label */}
-                      {e.areaTransferred && (
+                      {/* Remark label */}
+                      {e.remark && (
                         <text
                           x={(x1 + x2) / 2}
                           y={midY - 4}
                           fontSize="10"
                           fill={WIRE_LABEL}
+                          stroke={WIRE_LABEL_HALO}
+                          strokeWidth="5"
+                          strokeLinejoin="round"
+                          paintOrder="stroke"
                           textAnchor="middle"
                           style={{ pointerEvents: "none" }}
                         >
-                          {formatArea(e.areaTransferred, e.areaTransferredUnit)}
+                          {shortRemark(e.remark)}
                         </text>
                       )}
                     </g>
@@ -712,6 +725,11 @@ export default function SearchWorkspace({ workspace }) {
             key={selectedKey}
             deed={selectedDeed}
             isDraft={false}
+            onSave={async (next) => {
+              const { _id, __v, createdAt, updatedAt, workspaceId, ...fields } = next;
+              const updated = await api.updateDeed(workspace._id, selectedDeed._id, fields);
+              setDeeds((prev) => prev.map((d) => (d._id === updated._id ? updated : d)));
+            }}
             onPrint={() => printDeed(selectedDeed)}
             onClose={() => setSelectedKey(null)}
           />

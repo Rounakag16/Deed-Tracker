@@ -13,6 +13,7 @@ export default function CommandPalette({ workspace, onSelectDeed, onClose }) {
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef(null);
   const listRef = useRef(null);
+  const requestSeq = useRef(0);
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -25,15 +26,19 @@ export default function CommandPalette({ workspace, onSelectDeed, onClose }) {
       return;
     }
     const timer = setTimeout(async () => {
+      // Responses can arrive out of order; only the latest request may
+      // update the list (otherwise a slow "ra" can overwrite "ram").
+      const seq = ++requestSeq.current;
       setLoading(true);
       try {
         const res = await api.search(query.trim(), "all", workspace?._id, 1, 12);
+        if (seq !== requestSeq.current) return;
         setResults(res.results || []);
         setActiveIndex(0);
       } catch {
-        // silently ignore search errors in the palette
+        if (seq === requestSeq.current) setResults([]);
       } finally {
-        setLoading(false);
+        if (seq === requestSeq.current) setLoading(false);
       }
     }, 250);
     return () => clearTimeout(timer);
@@ -90,7 +95,7 @@ export default function CommandPalette({ workspace, onSelectDeed, onClose }) {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="Search deeds by number, name, mouja…"
+            placeholder="Search deeds by number, name, mouza…"
             className="flex-1 bg-transparent text-ink placeholder:text-ink-faint py-4 text-sm focus:outline-none"
           />
           {loading && (
@@ -139,7 +144,7 @@ export default function CommandPalette({ workspace, onSelectDeed, onClose }) {
                   )}
                   {deed.landParcels?.some((lp) => lp.mouja) && (
                     <span className="truncate">
-                      <span className="text-ink-faint">Mouja:</span>{" "}
+                      <span className="text-ink-faint">Mouza:</span>{" "}
                       {deed.landParcels
                         .map((lp) => lp.mouja)
                         .filter(Boolean)

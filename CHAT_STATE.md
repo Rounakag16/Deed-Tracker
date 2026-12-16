@@ -17,12 +17,13 @@ See PROJECT_CONTEXT.md "Current Project Status -> Added in diffs
 0017-0020" and "Authentication & Authorization" for what each diff does.
 
 Decisions taken without asking (stated to the user):
-- Units: KATHA, CHATTAK and SQ FEET treated as three separate units. No
-  default unit. Area value remains free text; unit stored in a sibling
+- Units: KATHA, CHATTAK and SQ FEET treated as three separate units.
+  (Later: DECIMAL is the default and units convert - see "Area conversion"
+  in PROJECT_CONTEXT.md.) Area value remains free text; unit stored in a sibling
   field (`areaUnit`, `areaTransferredUnit`) rather than changing `area`'s
   type, so search/highlight/print code paths keep working.
-- Relations: exactly F/O, M/O, W/O, H/O; relative's name stays in
-  `fatherName`.
+- Relations: now S/O, D/O, W/O only (F/O, M/O, H/O retired later at the
+  user's request); relative's name stays in `fatherName`.
 - Card: Purchaser block at the very top (above the deed number).
 - Auth: admin-issued accounts only (CLI + env bootstrap), shared data,
   1h idle / 12h absolute session limits, sign-out when the last
@@ -45,25 +46,20 @@ Decisions taken without asking (stated to the user):
 - Not tested: `$text` "all fields" search (FerretDB lacks text indexes),
   printing dialogs, real Render deployment.
 
-## Open Issues Noticed (not fixed - not requested)
+## Open Issues Noticed
 
-- Canvas Ctrl+S uses a stale closure (keyboard effect deps omit
-  draftDeeds/pendingEdges/handleSaveAll) - can save stale drafts and then
-  clear newer edits/links. Save button is fine.
-- Card drag commit runs inside a setState updater (double PUT in StrictMode
-  dev).
-- DeedTableView "Date" column reads a non-existent `registrationDate`.
-- SearchPanel.jsx and FullDeedRecord.jsx are unused.
-- "All fields" search is whole-word only ($text).
-- SearchWorkspace opens DeedSidebar without onSave, so editing there can't
-  save (now shows an error instead of failing silently).
+All issues previously listed here were fixed in the bug-fix pass (see
+PROJECT_CONTEXT.md "Current Project Status"). Remaining known gaps:
+- Canvas.jsx and SearchWorkspace.jsx duplicate ~300 lines of layout /
+  pan / zoom code; a shared hook would remove it.
+- The bug-fix pass was verified with `vite build` and a 25-check API test
+  against a scratch mongod, not with an in-browser run of the canvas.
 
 ## Exact Next Steps
 
-1. User applies 0017-0021 in order and sets ADMIN_USERNAME/ADMIN_PASSWORD
-   (locally in server/.env, and on Render).
-2. Live-test on the user's machine and Render; report anything odd.
-3. Offer fixes for the open issues above (Ctrl+S first - data loss risk).
+1. Exercise the canvas in a browser: Ctrl+S, Save with links, drag cards,
+   switch tabs with unsaved drafts.
+2. Optionally extract the shared canvas hook.
 
 ## User Requirements For The Current Task
 

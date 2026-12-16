@@ -22,7 +22,7 @@ for one or more distinct tracts, each tracked as its own "workspace".
 version of the same idea (that version stored each deed as a strict
 single-parent tree node; this rewrite replaces that with the graph model
 above). The original app's deed field schema (purchasers, sellers, deed
-info, land parcels/khatiyas/plots) was preserved as-is by request; only the
+info, land parcels/khatians/plots) was preserved as-is by request; only the
 relationship model and stack changed.
 
 ## Tech Stack
@@ -168,10 +168,8 @@ before touching `Canvas.jsx`:
             │                      (purchasers/sellers/land parcels/etc) +
             │                      exports `blankDeed()` factory used when
             │                      adding a new deed
-            ├── LineageGraph.jsx   Read-only "View" mode - auto-arranged
-            │                      diagram + click-to-inspect side panel
-            └── SearchPanel.jsx    Field-scoped search UI, results are
-                                   clickable and jump into LineageGraph
+            └── LineageGraph.jsx   Read-only "View" mode - auto-arranged
+                                   diagram + click-to-inspect side panel
 ```
 
 ## Database
@@ -191,12 +189,12 @@ One workspace = one land tract/area a user is tracking. No further nesting.
   _id,
   workspaceId,        // ref Workspace, indexed
   title,               // free-text label, default "New Deed"
-  purchasers: [{ name, fatherName, relation }],  // relation: F/O|M/O|W/O|H/O (default F/O)
+  purchasers: [{ name, fatherName, relation }],  // relation: S/O|D/O|W/O|"Heir of", "" = not chosen
   sellers:    [{ name, fatherName }],
   deedInfo: { deedNumber, volumeNumber, pageNumber, officeNumber },
   landParcels: [{
     area, areaUnit, mouja, sheetNo,     // areaUnit: ACRE|KATHA|CHATTAK|SQ FEET|DECIMAL
-    khatiyas: [{ number }],
+    khatiyas: [{ rs, lr, number }],     // number: only on deeds saved before the RS/LR split
     plots: [{ rs, lr, area, areaUnit }],
   }],
   position: { x, y } | null,   // manual canvas placement; null = use auto-layout
@@ -208,13 +206,11 @@ field names - do not rename these fields without checking `DeedForm.jsx`,
 `export.js`, and `search.js`, all of which reference them by exact path.
 `deedInfo.deedNumber` is required (server-side validation, non-blank).
 
-A **text index** covers all the searchable string fields (purchaser/seller
-names, deed/volume/page/office numbers, mouja, sheet no., khatiya no., plot
-RS/LR) - see bottom of `Deed.js`. `search.js` uses MongoDB's `$text`
-operator against this index for `topic=all` (sorted by relevance score);
-a scoped single-field topic (e.g. `deedNo`) uses regex instead, since
-`$text` can't be restricted to one field of a compound text index at
-query time.
+A **text index** still exists on the searchable string fields (bottom of
+`Deed.js`) but search no longer uses it: every topic, including
+`topic=all`, is a case-insensitive escaped-regex substring match across
+the topic's fields (`all` = every field in `TOPIC_FIELDS`), sorted by deed
+number. `$text` only matched whole words, so "12" never found "I-1234".
 
 ### `relationships`
 ```
@@ -223,9 +219,8 @@ query time.
   workspaceId,      // ref Workspace, indexed
   sourceDeedId,     // ref Deed, indexed - the earlier/parent deed
   targetDeedId,     // ref Deed, indexed - the later/derived deed
-  areaTransferred,  // free-text number, e.g. "2" - optional
-  areaTransferredUnit, // required whenever areaTransferred is set
-  note,             // free-text - optional
+  note,             // free-text remark - optional; `remark` in the API
+  areaTransferred, areaTransferredUnit, // old links only, see linkRemark.js
   createdAt, updatedAt
 }
 ```
@@ -260,11 +255,11 @@ No authentication on any route (see Authentication section).
 | GET | `/workspaces/:workspaceId/relationships` | List edges in a workspace |
 | POST | `/workspaces/:workspaceId/relationships` | Create one or many edges - body `{ relationships: [...] }`. Rejects any edge that is a self-loop or would close a multi-hop cycle (400, all-or-nothing). Duplicate edges are silently skipped (207 response) |
 | DELETE | `/workspaces/:workspaceId/relationships/:relationshipId` | Delete one edge |
-| GET | `/search?q=&topic=&workspaceId=&page=&limit=` | Search deeds, paginated. `topic` is one of `all, purchaser, seller, deedNo, volumeNo, pageNo, officeNo, mouja, sheetNo, khatiyaNo, plotNoRS, plotNoLR`. `workspaceId` is optional - omit to search across all workspaces. Returns `{ results, total, page, limit }`; each result has its immediate parent/child deed ids attached for context |
+| GET | `/search?q=&topic=&workspaceId=&page=&limit=` | Search deeds, paginated. `topic` is one of `all, purchaser, seller, deedNo, volumeNo, pageNo, officeNo, mouja, sheetNo, khatiyaNo, khatiyaNoRS, khatiyaNoLR, plotNoRS, plotNoLR`. `workspaceId` is optional - omit to search across all workspaces. Returns `{ results, total, page, limit }`; each result has its immediate parent/child deed ids attached for context |
 | POST | `/auth/login` | Public. `{ username, password }` -> `{ user }` + session cookie. 401 generic error, 429 when locked/throttled |
 | POST | `/auth/logout` | Public. Revokes the current session, clears cookie |
 | GET | `/auth/me` | Public. `{ user }` or 401 |
-| GET | `/workspaces/:workspaceId/export` | Streams an `.xlsx` file: "Deeds" sheet (flattened fields + computed root-ancestor column) and "Relationships" sheet (source/target/area/note) |
+| GET | `/workspaces/:workspaceId/export` | Streams an `.xlsx` file: "Deeds" sheet (flattened fields + computed root-ancestor column) and "Relationships" sheet (source/target/remark) |
 
 Pagination is on `/workspaces` and `/search` only. The per-workspace deed
 list stays unpaginated on purpose - see Known Issues.
@@ -325,8 +320,8 @@ sign-in; only authorised users; must sign in again after closing the site).
   - "+ Add Deed" drops a new blank draft card and immediately opens it in
     the sidebar.
   - Drag from a card's bottom dot to another card's top dot to mark
-    "derives from"; a small popover asks for optional area-transferred and
-    note text before the link is queued.
+    "derives from"; a small popover asks for an optional remark
+    before the link is queued.
   - Cards are freely draggable to reposition (position persists per-deed
     immediately on drop); a plain click (no movement) instead selects the
     card and opens `DeedSidebar` - see `startCardDrag`'s click/drag
@@ -357,7 +352,7 @@ sign-in; only authorised users; must sign in again after closing the site).
   read-only, auto-arranged top-to-bottom diagram of the same
   workspace. Clicking a node opens a side panel with full deed detail plus
   clickable lists of its parent/child deeds, letting you walk the chain.
-- **Search** (`SearchPanel.jsx`) - field-scoped or all-fields search, can
+- **Search** (`SearchWorkspace.jsx` + Ctrl+K `CommandPalette.jsx`) - field-scoped or all-fields search, can
   be scoped to the current workspace or global, paginated (Prev/Next).
   Clicking a result jumps straight into the Lineage view for that deed,
   switching workspaces first if the result belongs to a different one.
@@ -484,8 +479,8 @@ sign-in; only authorised users; must sign in again after closing the site).
   save, duplicate deed-number warning, pan (drag background) + zoom
   (40%-150%), wider default viewport
 - Read-only Lineage/View mode with click-to-inspect panel
-- Field-scoped + cross-workspace search (uses the Mongo text index for
-  "all fields" search; regex for a single scoped field), paginated,
+- Field-scoped + cross-workspace search (substring regex for every topic,
+  including "all fields"), paginated,
   with click-through navigation
 - Two-sheet Excel export with root-ancestor tracing
 - Consistent error handling: async route errors are caught and Mongoose
@@ -532,7 +527,7 @@ sign-in; only authorised users; must sign in again after closing the site).
 **Added in diffs `0017`-`0020` (this session):**
 - `0017` Area units: every area (parcel total, plot, link "area
   transferred") must have a unit from ACRE / KATHA / CHATTAK / SQ FEET /
-  DECIMAL. No default unit - the user must choose. Enforced client-side
+  DECIMAL (default, see "Area conversion" below). Enforced client-side
   (red picker, save blocked: `utils/units.js` `deedAreaErrors`/`needsUnit`)
   and server-side (`server/src/utils/units.js`, checked in the deeds and
   relationships routes, plus schema `enum`). Area value stays free text.
@@ -552,6 +547,67 @@ sign-in; only authorised users; must sign in again after closing the site).
   parcels/plots) -> Seller(s).
 - `0020` Landing page, sign-in, sessions - see Authentication section.
 
+Relation/spelling change (supersedes the `0018` relation list):
+- Relations offered are now S/O, D/O, W/O and "Heir of" (stored in full,
+  since `H/O` on old deeds means "husband of"), with no default. F/O, M/O
+  and H/O are never shown. Older deeds holding them (or nothing) show just
+  the relative's name until someone picks a relation; the stored value is
+  left alone, and the schema still accepts it (`RETIRED_RELATIONS`) so those
+  deeds stay editable.
+- UI/print/Excel wording is "Mouza" and "Khatian". The database fields,
+  API topics and code identifiers are still `mouja` / `khatiyas` /
+  `khatiyaNo` - renaming them would need a data migration.
+
+Khatian RS/LR, plot totals, link remarks:
+- Khatians have RS and LR numbers like plots. A pre-split `number` is still
+  shown and searchable (under both RS and LR); the form offers to file it as
+  RS or LR.
+- "Total Area" is now labelled "Total Purchase Area".
+- "Total Plot Area" per parcel is computed, never stored
+  (`plotAreaTotal` in both `utils/units.js`). Blank or non-numeric areas
+  count as 0; the total is always in DECIMAL.
+- A link has one free-text `remark` in the API, stored in `note`. The old
+  `areaTransferred`/`Unit` fields are folded into the remark when read
+  (`server/src/utils/linkRemark.js`) and cleared when it is next edited.
+- Area conversion: new areas start in DECIMAL; changing the unit in the form
+  converts the number. Areas are stored in the unit picked and shown as
+  "2 KATHA (3.3 DECIMAL)" (`displayArea` in both `utils/units.js`).
+  Rates come from the user's "Measurements & Conversion" chart, each pair
+  using the chart's own line, so 1 ACRE is 100 DECIMAL but also 60 KATHA /
+  43,200 SQ FEET (99 decimal). The user confirmed keeping that mismatch -
+  don't "fix" it. Old areas with no unit are never assumed to be decimal.
+- Don't change the Deed text index: MongoDB allows one per collection, so a
+  new field list conflicts with the deployed one. Search doesn't use it.
+
+Bug-fix pass (after `0021`, committed directly, no diff file):
+- Canvas: Ctrl+S used a stale closure (could save old drafts and drop
+  newer ones) - window listeners now read handlers from `latestRef`.
+- Canvas Save: if deeds were created but links failed, the next Save
+  re-created the deeds (duplicates). Created deeds now leave the draft
+  list immediately and queued links are re-pointed to their real ids.
+- Card drag commit moved out of a setState updater (double PUT); position
+  change is optimistic with rollback + error banner.
+- Client-side cycle check when wiring; all canvas API calls surface errors
+  instead of unhandled rejections; loading state.
+- App: switching tab/workspace, opening a search result or signing out
+  with unsaved canvas work now asks first (Canvas reports via
+  `onUnsavedChange`); `beforeunload` warning too. Added a Lineage tab.
+- SearchWorkspace sidebar can now save edits; DeedSidebar hides
+  Delete/Derive when the host doesn't provide them.
+- DeedTableView: garbled ?-glyphs fixed, dead "Date" column replaced by
+  "Updated", load errors shown, O(n*m) link counting removed.
+- Print poster honours manually dragged card positions.
+- Confirm dialog: Enter/Escape/backdrop, and Escape no longer leaks to
+  the canvas. CommandPalette ignores out-of-order responses.
+- Server: links must reference deeds in the same workspace (previously
+  could cross workspaces / point at nothing); duplicate links dropped up
+  front and the 207 response now includes `created`; request bodies can't
+  set `_id`/`workspaceId` on create; deed create 404s for a missing
+  workspace; malformed JSON -> 400; 500s don't leak messages in
+  production; auth middleware runs once per request (was twice for
+  nested routes); UTF-8 export filenames; clear EADDRINUSE message.
+- Removed unused `SearchPanel.jsx` and `FullDeedRecord.jsx`.
+
 **Not implemented:**
 - Per-user data ownership / roles (all authorised users share everything)
 - Self-service password change / "forgot password" (admin uses the CLI)
@@ -565,7 +621,7 @@ sign-in; only authorised users; must sign in again after closing the site).
   on any query containing regex metacharacters.** `search.js` built a
   `RegExp` directly from the raw `q` query param. Land-record values
   routinely contain characters that are regex-special but domain-meaningful
-  here - a khatiya number like `45(a)`, a decimal area like `2.5`, a plot
+  here - a khatian number like `45(a)`, a decimal area like `2.5`, a plot
   note like `3+4` - and a search-as-you-type flow will pass through
   intermediate states that are outright invalid regex (`45(a` before the
   user finishes typing the `)`). Found by static audit + a standalone unit
@@ -647,7 +703,7 @@ sign-in; only authorised users; must sign in again after closing the site).
   robustness if a card's summary text ever wraps to an extra line.
 - **Server-side validation covers deed number only** (required + non-blank).
   Other fields (area/plot numbers, etc.) remain free-text with no format
-  validation - by design for now, since the domain data (khatiya/plot
+  validation - by design for now, since the domain data (khatian/plot
   numbers, areas) doesn't have a single canonical format worth enforcing.
 - **The deed-list endpoint (`GET /workspaces/:id/deeds`) is deliberately
   unpaginated** - the canvas/lineage view needs the complete graph to lay
@@ -729,8 +785,7 @@ same Atlas database). No Dockerfile or CI.
   user asked for "only authorised users").
 - Any new `/api` router must be mounted behind `requireAuth` in server.js,
   and any new client call must go through `api.js` (it adds the CSRF header).
-- Area and plot area must keep their units (`areaUnit`,
-  `areaTransferredUnit`) - add both sides of `utils/units.js` together.
+- Area and plot area must keep their units (`areaUnit`) - add both sides of `utils/units.js` together.
 - Do not rename existing Deed schema fields without updating all
   dependent files (`DeedForm.jsx`, `search.js`'s `TOPIC_FIELDS`,
   `export.js`'s column mapping) in the same change.

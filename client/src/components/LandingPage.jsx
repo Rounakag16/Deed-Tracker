@@ -56,7 +56,7 @@ const FEATURES = [
   },
   {
     title: "Find any parcel",
-    body: "Search by khatiya, RS or LR plot, mouja, deed or volume number, or by any purchaser or seller, and see each match highlighted on the graph.",
+    body: "Search by khatian, RS or LR plot, mouza, deed or volume number, or by any purchaser or seller, and see each match highlighted on the graph.",
   },
   {
     title: "Export and print",
@@ -98,7 +98,7 @@ export default function LandingPage({ onSignIn, notice }) {
             </h1>
             <p className="text-ink-muted text-base leading-relaxed max-w-xl mb-8">
               DeedTracker records how land is bought, divided and combined over the years: who bought from whom,
-              which plots and khatiyas moved, and how much area changed hands, recorded in acres, katha, chattak,
+              which plots and khatians moved, and how much area changed hands, recorded in acres, katha, chattak,
               square feet or decimal.
             </p>
             {notice && (

@@ -13,7 +13,7 @@ DeedTracker is a tool for tracking the **lineage of land deeds** — who a
 piece of land was bought from, who it was sold to, how a large tract
 splits into smaller parcels over time (or several small parcels merge
 into one), and the paper trail (deed number, volume, page, office,
-khatiya/plot numbers) behind each transaction.
+khatian/plot numbers) behind each transaction.
 
 The core idea: a deed is a node. A "derives from" relationship between two
 deeds is a directed edge. A deed can have multiple parents (it converged
@@ -69,19 +69,19 @@ workspace per tract of land, per client, per case). Simple: `{ name }`.
   deedInfo: { deedNumber, volumeNumber, pageNumber, officeNumber },
   landParcels: [{
     area, mouja, sheetNo,
-    khatiyas: [{ number }],
+    khatiyas: [{ rs, lr }],
     plots: [{ rs, lr, area }],
   }],
 }
 ```
 `deedInfo.deedNumber` is the only required/validated field server-side.
 Everything else is free-text by design — this domain's numbering
-conventions (khatiya/plot numbers, areas) don't have one canonical format
+conventions (khatian/plot numbers, areas) don't have one canonical format
 worth enforcing, and over-validating would just block real data entry.
 
 **Relationship** — a directed edge between two deeds in the same workspace:
 ```
-{ workspaceId, sourceDeedId, targetDeedId, areaTransferred, note }
+{ workspaceId, sourceDeedId, targetDeedId, remark }
 ```
 Cycle prevention happens server-side at creation time via a BFS: before
 adding edge `source → target`, check whether `target` can already reach
@@ -105,7 +105,7 @@ inconsistent some other way (a direct DB edit, a future migration bug).
     immediately (low-risk, no explicit save needed for position alone).
   - Each card has a top "derives from" drop-target dot and a bottom
     "drag to link" dot. Dragging from one card's bottom dot to another
-    card's top dot opens a small inline form (area transferred, note) to
+    card's top dot opens a small inline form (remark) to
     confirm the new relationship before it's added to the pending-changes
     batch.
   - New deeds and new relationships are held as unsaved/"draft" state
@@ -129,8 +129,8 @@ inconsistent some other way (a direct DB edit, a future migration bug).
     important; see §7 for why an *approximate* version of this caused a
     real production crash.
 - **Search** (`SearchPanel.jsx` + `server/src/routes/search.js`) —
-  field-scoped (khatiya number, plot number, deed number, purchaser/
-  seller name, mouja, etc.) or all-fields (`$text` index), optionally
+  field-scoped (khatian number, plot number, deed number, purchaser/
+  seller name, mouza, etc.) or all-fields (`$text` index), optionally
   scoped to the current workspace, paginated.
 - **Lineage view** (`LineageGraph.jsx`) — a read-only version of the same
   graph, with a detail panel showing a selected deed's full ancestor/
@@ -271,7 +271,7 @@ to-do list.
   given how infrequently it's actually hit.
 - **Regex-based search input must be escaped.** Field-scoped search
   builds a MongoDB `RegExp` from raw user input. This domain's data
-  (khatiya numbers, decimal areas, plot notations) routinely contains
+  (khatian numbers, decimal areas, plot notations) routinely contains
   characters that are regex-special (`.`, `(`, `)`, `+`, `[`, `]`, etc.)
   — escape them before constructing the `RegExp`, or search will throw
   on realistic, valid inputs (this was a real bug, already fixed — if

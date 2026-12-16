@@ -1,6 +1,6 @@
 const mongoose = require("mongoose");
 const { AREA_UNITS } = require("../utils/units");
-const { RELATIONS, DEFAULT_RELATION } = require("../utils/relations");
+const { RELATIONS, RETIRED_RELATIONS } = require("../utils/relations");
 
 // Blank is allowed only when the matching area value is blank too - that
 // pairing rule is enforced in the deeds route (deedAreaErrors), since
@@ -17,13 +17,17 @@ const personSchema = new mongoose.Schema(
     // Name of the relative identified by `relation` (historically always the
     // father, hence the field name - kept so existing data/search still work).
     fatherName: { type: String, default: "" },
-    relation: { type: String, enum: RELATIONS, default: DEFAULT_RELATION },
+    relation: { type: String, enum: ["", ...RELATIONS, ...RETIRED_RELATIONS], default: "" },
   },
   { _id: false }
 );
 
 const khatiyaSchema = new mongoose.Schema(
   {
+    rs: { type: String, default: "" },
+    lr: { type: String, default: "" },
+    // Single khatian number from before the RS/LR split. Kept until the user
+    // files it under RS or LR in the form; nothing new is written here.
     number: { type: String, default: "" },
   },
   { _id: false }
@@ -45,7 +49,7 @@ const landParcelSchema = new mongoose.Schema(
     areaUnit: areaUnitField,
     mouja: { type: String, default: "" },
     sheetNo: { type: String, default: "" },
-    khatiyas: { type: [khatiyaSchema], default: () => [{ number: "" }] },
+    khatiyas: { type: [khatiyaSchema], default: () => [{ rs: "", lr: "" }] },
     plots: { type: [plotSchema], default: () => [{ rs: "", lr: "", area: "", areaUnit: "" }] },
   },
   { _id: false }
@@ -83,8 +87,8 @@ const deedSchema = new mongoose.Schema(
       index: true,
     },
     title: { type: String, default: "New Deed" },
-    purchasers: { type: [personSchema], default: () => [{ name: "", fatherName: "", relation: DEFAULT_RELATION }] },
-    sellers: { type: [personSchema], default: () => [{ name: "", fatherName: "", relation: DEFAULT_RELATION }] },
+    purchasers: { type: [personSchema], default: () => [{ name: "", fatherName: "", relation: "" }] },
+    sellers: { type: [personSchema], default: () => [{ name: "", fatherName: "", relation: "" }] },
     deedInfo: { type: deedInfoSchema, default: () => ({}) },
     landParcels: { type: [landParcelSchema], default: () => [{}] },
     // Manual canvas placement. Absent/null = not yet manually placed, so the
@@ -94,7 +98,9 @@ const deedSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-// Text index across the fields people actually search by.
+// Text index from an earlier version of search (which is now regex-based, see
+// routes/search.js). Don't edit the field list: MongoDB allows one text index
+// per collection, so a changed definition conflicts with the existing one.
 deedSchema.index({
   "purchasers.name": "text",
   "purchasers.fatherName": "text",
