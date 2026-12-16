@@ -189,7 +189,7 @@ One workspace = one land tract/area a user is tracking. No further nesting.
   _id,
   workspaceId,        // ref Workspace, indexed
   title,               // free-text label, default "New Deed"
-  purchasers: [{ name, fatherName, relation }],  // relation: S/O|D/O|W/O|"Heir of", "" = not chosen
+  purchasers: [{ name, fatherName, relation }],  // relation: S/O|D/O|W/O|"Rep By", "" = not chosen
   sellers:    [{ name, fatherName }],
   deedInfo: { deedNumber, volumeNumber, pageNumber, officeNumber },
   landParcels: [{
@@ -548,8 +548,8 @@ sign-in; only authorised users; must sign in again after closing the site).
 - `0020` Landing page, sign-in, sessions - see Authentication section.
 
 Relation/spelling change (supersedes the `0018` relation list):
-- Relations offered are now S/O, D/O, W/O and "Heir of" (stored in full,
-  since `H/O` on old deeds means "husband of"), with no default. F/O, M/O
+- Relations offered are now S/O, D/O, W/O and "Rep By" (represented by),
+  with no default. "Heir of" was offered briefly and is retired too. F/O, M/O
   and H/O are never shown. Older deeds holding them (or nothing) show just
   the relative's name until someone picks a relation; the stored value is
   left alone, and the schema still accepts it (`RETIRED_RELATIONS`) so those

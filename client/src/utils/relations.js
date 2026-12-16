@@ -6,13 +6,12 @@ export const RELATIONS = [
   { value: "S/O", label: "S/O (Son of)" },
   { value: "D/O", label: "D/O (Daughter of)" },
   { value: "W/O", label: "W/O (Wife of)" },
-  // Spelled out on purpose: "H/O" on older deeds means "husband of".
-  { value: "Heir of", label: "Heir of" },
+  { value: "Rep By", label: "Rep By (Represented By)" },
 ];
 
 // Blank until the user picks one. Older deeds may still hold a retired
-// relation (F/O, M/O, H/O) or none; none of those says whether the person is
-// a son, daughter, wife or heir, so they read as "not chosen" rather than a guess.
+// relation (F/O, M/O, H/O, Heir of) or none; none of those maps onto a
+// current choice, so they read as "not chosen" rather than a guess.
 export const relationOf = (person) =>
   RELATIONS.some((r) => r.value === person?.relation) ? person.relation : "";
 

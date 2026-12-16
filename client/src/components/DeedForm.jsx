@@ -105,7 +105,7 @@ function PersonListEditor({ label, people, onChange }) {
               />
               <div className="flex gap-2">
                 <select
-                  className={`${selectCls} shrink-0 w-[152px] border-border-strong focus:border-verdigris focus:ring-verdigris`}
+                  className={`${selectCls} shrink-0 w-[184px] border-border-strong focus:border-verdigris focus:ring-verdigris`}
                   value={relationOf(p)}
                   onChange={(e) => update(i, "relation", e.target.value)}
                   title="Relation to the person named here"
@@ -119,7 +119,7 @@ function PersonListEditor({ label, people, onChange }) {
                 </select>
                 <input
                   className={`${inputCls} min-w-0`}
-                  placeholder="Relative's Name"
+                  placeholder={relationOf(p) === "Rep By" ? "Rep's Name" : "Relative's Name"}
                   value={p.fatherName}
                   onChange={(e) => update(i, "fatherName", e.target.value)}
                 />
