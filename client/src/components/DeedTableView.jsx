@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
+import { numberedNames } from "../utils/relations";
 import { displayArea } from "../utils/units";
 
 const COLS = [
@@ -227,10 +228,10 @@ export default function DeedTableView({ workspace, onSelectDeed }) {
                       <Highlight text={row.office || "—"} query={q} />
                     </td>
                     <td className="px-3 py-2.5 border-b border-border/40 text-ink text-xs max-w-[180px] truncate">
-                      <Highlight text={row.purchasers || "—"} query={q} />
+                      <Highlight text={numberedNames(row._raw.purchasers) || "—"} query={q} />
                     </td>
                     <td className="px-3 py-2.5 border-b border-border/40 text-ink-muted text-xs max-w-[180px] truncate">
-                      <Highlight text={row.sellers || "—"} query={q} />
+                      <Highlight text={numberedNames(row._raw.sellers) || "—"} query={q} />
                     </td>
                     <td className="px-3 py-2.5 border-b border-border/40 text-ink-muted text-xs whitespace-nowrap">
                       <Highlight text={row.mouja || "—"} query={q} />

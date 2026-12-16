@@ -185,9 +185,9 @@ function renderPrintCardHtml(deed, pos, scale = 1, highlightHits = null, hasAnyA
   const purchasersHtml = purchasers
     .filter((p) => p.name || p.fatherName)
     .map(
-      (p) => `
+      (p, i) => `
     <div style="margin-bottom: 2px;">
-      <strong>${highlightValHtml(p.name, "purchaser", highlightHits) || "—"}</strong>
+      ${i + 1}. <strong>${highlightValHtml(p.name, "purchaser", highlightHits) || "—"}</strong>
       ${p.fatherName ? `<span style="color: #475569; font-size: 9px;"> ${escapeHtml(relationOf(p))} ${highlightValHtml(p.fatherName, "purchaserFather", highlightHits)}</span>` : ""}
     </div>`
     )
@@ -196,9 +196,9 @@ function renderPrintCardHtml(deed, pos, scale = 1, highlightHits = null, hasAnyA
   const sellersHtml = sellers
     .filter((s) => s.name || s.fatherName)
     .map(
-      (s) => `
+      (s, i) => `
     <div style="margin-bottom: 2px;">
-      <strong>${highlightValHtml(s.name, "seller", highlightHits) || "—"}</strong>
+      ${i + 1}. <strong>${highlightValHtml(s.name, "seller", highlightHits) || "—"}</strong>
       ${s.fatherName ? `<span style="color: #475569; font-size: 9px;"> ${escapeHtml(relationOf(s))} ${highlightValHtml(s.fatherName, "sellerFather", highlightHits)}</span>` : ""}
     </div>`
     )

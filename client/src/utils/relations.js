@@ -21,3 +21,11 @@ export function relativeText(person) {
   const rel = (person?.fatherName || "").trim();
   return rel ? `${relationOf(person)} ${rel}`.trim() : "";
 }
+
+// "1. Rina, 2. Mia". Serial numbers are display-only; they aren't saved.
+export const numberedNames = (people) =>
+  (people || [])
+    .map((p) => p.name)
+    .filter(Boolean)
+    .map((name, i) => `${i + 1}. ${name}`)
+    .join(", ");

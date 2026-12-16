@@ -123,6 +123,7 @@ export default function DeedCard({
           <div className="space-y-1 max-h-28 overflow-y-auto">
             {named.map((p, idx) => (
               <div key={idx} className="text-[11px] leading-tight flex flex-wrap items-baseline gap-x-1.5">
+                <span className="font-mono text-[10px] text-ink-faint">{idx + 1}.</span>
                 <span className="font-medium text-ink">{highlightVal(p.name, nameKey) || "—"}</span>
                 {p.fatherName && (
                   <span className="text-[10px] text-ink-muted">

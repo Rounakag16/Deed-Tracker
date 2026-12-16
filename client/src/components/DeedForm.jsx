@@ -97,6 +97,7 @@ function PersonListEditor({ label, people, onChange }) {
       <div className="space-y-3">
         {people.map((p, i) => (
           <div key={i} className="flex items-start gap-2 group">
+            <span className="shrink-0 w-5 pt-2.5 text-xs font-mono text-ink-muted text-right">{i + 1}.</span>
             <div className="flex-1 min-w-0 space-y-2">
               <input
                 className={inputCls}

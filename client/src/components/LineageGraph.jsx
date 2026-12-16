@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import { computeLayers, computePositions } from "../layout";
 import { deedLabel } from "../utils/deedLabel";
+import { numberedNames } from "../utils/relations";
 import { shortRemark } from "../utils/remark";
 import { displayArea } from "../utils/units";
 
@@ -309,11 +310,11 @@ export default function LineageGraph({ workspace, onBack, initialSelectedId }) {
               </div>
               <div>
                 <dt className="text-xs text-ink-faint">Purchasers</dt>
-                <dd>{selectedDeed.purchasers?.map((p) => p.name).filter(Boolean).join(", ") || "—"}</dd>
+                <dd>{numberedNames(selectedDeed.purchasers) || "—"}</dd>
               </div>
               <div>
                 <dt className="text-xs text-ink-faint">Sellers</dt>
-                <dd>{selectedDeed.sellers?.map((s) => s.name).filter(Boolean).join(", ") || "—"}</dd>
+                <dd>{numberedNames(selectedDeed.sellers) || "—"}</dd>
               </div>
               <div>
                 <dt className="text-xs text-ink-faint">Mouza / Sheet No.</dt>

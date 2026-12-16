@@ -1,5 +1,5 @@
 import { displayArea, plotAreaTotal } from "./units";
-import { relativeText } from "./relations";
+import { numberedNames, relativeText } from "./relations";
 
 // Print utilities for DeedTracker.
 // Each function opens a new browser window with a clean, light-themed,
@@ -80,11 +80,11 @@ export function renderDeedRecordHtml(deed, parents = [], children = []) {
   const office = escapeHtml(deed.deedInfo?.officeNumber) || "—";
 
   const purchasers = (deed.purchasers || [])
-    .map((p) => `<tr><td>${escapeHtml(p.name) || "—"}</td><td>${escapeHtml(relativeText(p)) || "—"}</td></tr>`)
+    .map((p, i) => `<tr><td>${i + 1}</td><td>${escapeHtml(p.name) || "—"}</td><td>${escapeHtml(relativeText(p)) || "—"}</td></tr>`)
     .join("");
 
   const sellers = (deed.sellers || [])
-    .map((s) => `<tr><td>${escapeHtml(s.name) || "—"}</td><td>${escapeHtml(relativeText(s)) || "—"}</td></tr>`)
+    .map((s, i) => `<tr><td>${i + 1}</td><td>${escapeHtml(s.name) || "—"}</td><td>${escapeHtml(relativeText(s)) || "—"}</td></tr>`)
     .join("");
 
   const parcels = (deed.landParcels || [])
@@ -196,18 +196,18 @@ export function renderDeedRecordHtml(deed, parents = [], children = []) {
         <div>
           <h2>2. Purchasers (To)</h2>
           <table>
-            <thead><tr><th>Name</th><th>Relation</th></tr></thead>
+            <thead><tr><th style="width: 1%; white-space: nowrap;">Sl. No.</th><th>Name</th><th>Relation</th></tr></thead>
             <tbody>
-              ${purchasers || `<tr><td colspan="2" style="color: #94a3b8;">None recorded</td></tr>`}
+              ${purchasers || `<tr><td colspan="3" style="color: #94a3b8;">None recorded</td></tr>`}
             </tbody>
           </table>
         </div>
         <div>
           <h2>3. Sellers (From)</h2>
           <table>
-            <thead><tr><th>Name</th><th>Relation</th></tr></thead>
+            <thead><tr><th style="width: 1%; white-space: nowrap;">Sl. No.</th><th>Name</th><th>Relation</th></tr></thead>
             <tbody>
-              ${sellers || `<tr><td colspan="2" style="color: #94a3b8;">None recorded</td></tr>`}
+              ${sellers || `<tr><td colspan="3" style="color: #94a3b8;">None recorded</td></tr>`}
             </tbody>
           </table>
         </div>
@@ -289,8 +289,8 @@ export function printWorkspace(deeds, relationships, workspaceName) {
       <td>${escapeHtml(deed.deedInfo?.deedNumber) || "—"}</td>
       <td>${escapeHtml(deed.deedInfo?.volumeNumber) || "—"}</td>
       <td>${escapeHtml(deed.deedInfo?.pageNumber) || "—"}</td>
-      <td>${(deed.purchasers || []).map((p) => escapeHtml(p.name)).filter(Boolean).join(", ") || "—"}</td>
-      <td>${(deed.sellers || []).map((s) => escapeHtml(s.name)).filter(Boolean).join(", ") || "—"}</td>
+      <td>${escapeHtml(numberedNames(deed.purchasers)) || "—"}</td>
+      <td>${escapeHtml(numberedNames(deed.sellers)) || "—"}</td>
       <td>${(deed.landParcels || []).map((lp) => escapeHtml(lp.mouja)).filter(Boolean).join(", ") || "—"}</td>
       <td>${(deed.landParcels || []).map((lp) => escapeHtml(displayArea(lp.area, lp.areaUnit))).filter(Boolean).join(", ") || "—"}</td>
     </tr>`
