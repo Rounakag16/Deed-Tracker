@@ -218,7 +218,7 @@ function renderPrintCardHtml(deed, pos, scale = 1, highlightHits = null, hasAnyA
               k.number && highlightValHtml(k.number, "khatiyaNo", highlightHits),
             ]
               .filter(Boolean)
-              .join(" / ")
+              .join('<span style="display: inline-block; width: 28px;"></span>')
           )
           .filter(Boolean)
           .join(", ");

@@ -307,9 +307,9 @@ export default function DeedCard({
                         className="bg-surface-raised border border-border/60 text-ink px-1 rounded font-mono text-[10px]"
                       >
                         {k.rs && <>RS {highlightVal(k.rs, "khatiyaNoRS")}</>}
-                        {k.rs && k.lr && " / "}
+                        {k.rs && k.lr && <span className="inline-block w-8" />}
                         {k.lr && <>LR {highlightVal(k.lr, "khatiyaNoLR")}</>}
-                        {(k.rs || k.lr) && k.number && " / "}
+                        {(k.rs || k.lr) && k.number && <span className="inline-block w-8" />}
                         {k.number && highlightVal(k.number, "khatiyaNo")}
                       </span>
                     ))}
